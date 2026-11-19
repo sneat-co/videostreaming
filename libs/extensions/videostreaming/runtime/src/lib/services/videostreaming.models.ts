@@ -70,7 +70,7 @@ export interface IChannelSummary {
   readonly channelID: string;
   readonly title: string;
   readonly handle?: string;
-  readonly status: 'pending' | 'verified';
+  readonly status: 'pending' | 'verified' | 'coowner_pending';
   readonly claim?: IClaimView;
 }
 

@@ -55,14 +55,20 @@ describe('ChannelsPageComponent', () => {
         handle: '@brand',
         status: 'pending',
       },
+      {
+        platform: 'youtube',
+        channelID: 'UCyyyyyyyyyyyyyyyyyyyyyy',
+        title: 'Shared',
+        status: 'coowner_pending',
+      },
     ]);
     const el = await render();
     expect(el.querySelector('[data-test=channel]')?.textContent).toContain(
       'Alex Live',
     );
-    expect(el.querySelector('[data-test=pending]')?.textContent).toContain(
-      'Not verified',
-    );
+    const pending = el.querySelectorAll('[data-test=pending]');
+    expect(pending[0].textContent).toContain('Not verified');
+    expect(pending[1].textContent).toContain('Co-owner request');
   });
 
   it('shows an error with retry', async () => {

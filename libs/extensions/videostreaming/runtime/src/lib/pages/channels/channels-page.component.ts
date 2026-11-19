@@ -111,7 +111,11 @@ import { spacePageUrl } from '../space-url';
                     >{{ ch.title }}
                     <p>{{ ch.handle || ch.channelID }}</p></ion-label
                   >
-                  <ion-badge slot="end" color="warning">Not verified</ion-badge>
+                  <ion-badge slot="end" color="warning">{{
+                    ch.status === 'coowner_pending'
+                      ? 'Co-owner request'
+                      : 'Not verified'
+                  }}</ion-badge>
                 </ion-item>
               }
             } @empty {

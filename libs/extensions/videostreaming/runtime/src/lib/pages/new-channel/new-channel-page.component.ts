@@ -96,7 +96,8 @@ import { spacePageUrl } from '../space-url';
             </ion-item>
             <p>
               2. Publish the description, then press Verify. The code works for
-              15 minutes; you can remove it after.
+              15 minutes; you can remove it after. On a channel someone already
+              connected, this proof makes you a co-owner.
             </p>
             @if ($error(); as error) {
               <ion-note color="danger" data-test="error">{{ error }}</ion-note>
