@@ -83,7 +83,7 @@ func TestDeleteUserData(t *testing.T) {
 	k := newKit(t)
 	k.verified(chID) // alice alone: deleted
 	k.verified(chID2)
-	if err := k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{ChannelID: chID2, UserID: bob}); err != nil {
+	if err := k.prove(chID2, bob); err != nil {
 		t.Fatal(err)
 	}
 	// a pending channel claimed by alice alone, and one shared with bob
@@ -116,7 +116,9 @@ func TestDeleteUserData(t *testing.T) {
 	sweepAll(t, func(k *kit) func() error {
 		k.verified(chID)
 		k.verified(chID2)
-		_ = k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{ChannelID: chID2, UserID: bob})
+		if err := k.prove(chID2, bob); err != nil {
+			t.Fatal(err)
+		}
 		k.yt.ch["UCqqqqqqqqqqqqqqqqqqqqqq"] = YouTubeChannel{ID: "UCqqqqqqqqqqqqqqqqqqqqqq", Title: "Q"}
 		_, _ = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: "UCqqqqqqqqqqqqqqqqqqqqqq"})
 		_, _ = k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: "UCqqqqqqqqqqqqqqqqqqqqqq"})

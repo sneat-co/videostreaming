@@ -129,6 +129,7 @@ type EventDbo struct {
 	SpaceID       string    `json:"spaceID,omitempty" firestore:"spaceID,omitempty"`
 	ShowID        string    `json:"showID,omitempty" firestore:"showID,omitempty"`
 	UserID        string    `json:"userID,omitempty" firestore:"userID,omitempty"` // owner_added / owner_removed
+	Reason        string    `json:"reason,omitempty" firestore:"reason,omitempty"` // owner_added / owner_removed
 }
 
 var actions = []string{

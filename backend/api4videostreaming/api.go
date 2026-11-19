@@ -59,7 +59,6 @@ func Routes() []Route {
 		{http.MethodPost, "claim_channel"},
 		{http.MethodPost, "verify_channel"},
 		{http.MethodPost, "delete_channel"},
-		{http.MethodPost, "add_channel_owner"},
 		{http.MethodPost, "remove_channel_owner"},
 		{http.MethodPost, "link_space"},
 		{http.MethodPost, "unlink_space"},
@@ -98,7 +97,6 @@ func (a *API) RegisterRoutes(handle HandleFunc) {
 			return map[string]any{"channel": ch}, err
 		}),
 		"delete_channel":       post(a, empty(a.f.DeleteChannel)),
-		"add_channel_owner":    post(a, empty(a.f.AddOwner)),
 		"remove_channel_owner": post(a, empty(a.f.RemoveOwner)),
 		"link_space":           post(a, empty(a.f.LinkSpace)),
 		"unlink_space":         post(a, empty(a.f.UnlinkSpace)),

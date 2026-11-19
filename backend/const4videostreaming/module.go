@@ -31,6 +31,7 @@ const (
 	MaxLinkedSpaces  = 20
 	MaxSpaceChannels = 5 // channels linked to one Space
 	MaxPendingClaims = 10
+	MaxClaimsPerUser = 3 // live claims of one user across channels
 
 	// MaxLandscapeTargets is the simulcast limit at go-live; MaxPortraitTargets the vertical one.
 	MaxLandscapeTargets = 2
@@ -72,7 +73,9 @@ const (
 	ClaimTTL = 15 * time.Minute
 	// VerifyInterval is the least time between two YouTube checks of one claim.
 	VerifyInterval = 10 * time.Second
-	AuditTTL       = 400 * 24 * time.Hour
+	// StaleClaimAge is how old an unchecked claim must be to be evicted from a full channel.
+	StaleClaimAge = 5 * time.Minute
+	AuditTTL      = 400 * 24 * time.Hour
 )
 
 // SecretPurpose is the SecretBox purpose of a saved stream key. The account
@@ -110,6 +113,9 @@ const (
 	VerificationVerified = "verified"
 
 	VerifyByDescriptionCode = "description_code"
+
+	// StatusCoOwnerPending marks the caller's proof request on a channel others verified.
+	StatusCoOwnerPending = "coowner_pending"
 )
 
 // Destination sources.
@@ -130,6 +136,14 @@ const (
 	ActionBackgroundAdded   = "background_added"
 	ActionBackgroundDeleted = "background_deleted"
 	ActionDefaultChanged    = "default_changed"
+)
+
+// Reasons on owner_added / owner_removed rows.
+const (
+	ReasonProof            = "proof"
+	ReasonDisplacedByProof = "displaced_by_proof"
+	ReasonRemovedByOwner   = "removed_by_owner"
+	ReasonLeft             = "account_deleted"
 )
 
 // DefaultCodePrefix starts a verification code pasted into a channel

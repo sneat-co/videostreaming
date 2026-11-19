@@ -65,6 +65,7 @@ func TestChannelValidate(t *testing.T) {
 		"3 landscape":    func(c *ChannelDbo) { c.DefaultDestinationIDs.Landscape = []string{"a", "b", "c"} },
 		"vertical alone": func(c *ChannelDbo) { c.VerticalByDefault = true },
 		"audit":          func(c *ChannelDbo) { c.UpdatedByUserID = "" },
+		"stray proof":    func(c *ChannelDbo) { c.OwnerProofs = map[string]time.Time{"x": now} },
 	}
 	for name, mut := range bad {
 		c := verified()

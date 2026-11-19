@@ -157,6 +157,7 @@ func TestSetDefaultsDestinationsValidate(t *testing.T) {
 		{ChannelID: ch, LandscapeDestinationIDs: ids("x")},
 		{ChannelID: ch, LandscapeDestinationIDs: ids("aB3dE6", "aB3dE6")},
 		{ChannelID: ch, PortraitDestinationID: str("x")},
+		{ChannelID: ch, LandscapeDestinationIDs: ids("aB3dE6"), PortraitDestinationID: str("aB3dE6")},
 	} {
 		if !errors.Is(r.Validate(), ErrBadRequest) {
 			t.Errorf("bad #%d accepted", i)

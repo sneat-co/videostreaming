@@ -399,3 +399,30 @@ func isCode(t *testing.T, err error, want *dto4videostreaming.Error) {
 		t.Fatalf("err = %v, want %s", err, want.Code)
 	}
 }
+
+// prove claims and verifies a channel as user (a description-code proof).
+func (k *kit) prove(id, user string) error {
+	k.t.Helper()
+	claim, err := k.f.ClaimChannel(k.ctx, user, dto4videostreaming.ClaimChannelRequest{Channel: id})
+	if err != nil {
+		return err
+	}
+	k.setDescription(id, claim.Code)
+	_, err = k.f.VerifyChannel(k.ctx, user, dto4videostreaming.ChannelRequest{ChannelID: id})
+	return err
+}
+
+// forceOwners appends owners who never proved (legacy data) straight to the store.
+func (k *kit) forceOwners(id string, users ...string) {
+	k.t.Helper()
+	rec, ch := d.NewChannelRecord(youtubeRef(id))
+	if err := k.db.DB.RunReadwriteTransaction(k.ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		if err := tx.Get(ctx, rec); err != nil {
+			return err
+		}
+		ch.OwnerUserIDs = append(ch.OwnerUserIDs, users...)
+		return tx.Set(ctx, rec)
+	}); err != nil {
+		k.t.Fatal(err)
+	}
+}

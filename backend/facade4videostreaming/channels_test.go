@@ -3,11 +3,13 @@ package facade4videostreaming
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
+	d "github.com/sneat-co/videostreaming/backend/dal4videostreaming"
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
 )
 
@@ -99,24 +101,37 @@ func TestClaimAndVerify(t *testing.T) {
 	}
 }
 
-// A proof on a verified channel with 5 owners is refused; existing owners stay.
-func TestCoOwnerProofLimit(t *testing.T) {
+// A valid proof always gets the prover in: at the cap it displaces the
+// earliest owner who never proved; with 5 proved owners it is refused.
+func TestCoOwnerProofCap(t *testing.T) {
 	k := newKit(t)
 	k.verified(chID)
-	for _, u := range []string{"u2", "u3", "u4", "u5"} {
-		if err := k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{ChannelID: chID, UserID: u}); err != nil {
+	k.forceOwners(chID, "fake1", "fake2", "fake3", "fake4") // e.g. a squatter's IDs
+	if err := k.prove(chID, bob); err != nil {
+		t.Fatal(err)
+	}
+	v := k.channel(chID)
+	if len(v.OwnerUserIDs) != 5 || slices.Contains(v.OwnerUserIDs, "fake1") || !slices.Contains(v.OwnerUserIDs, bob) || v.OwnerUserIDs[0] != alice {
+		t.Fatalf("owners %v", v.OwnerUserIDs)
+	}
+	for _, u := range []string{"u3", "u4", "u5"} {
+		if err := k.prove(chID, u); err != nil {
 			t.Fatal(err)
 		}
 	}
-	claim, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k.setDescription(chID, claim.Code)
-	_, err = k.f.VerifyChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	err := k.prove(chID, "u6")
 	isCode(t, err, dto4videostreaming.ErrLimitReached)
 	_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
 	isCode(t, err, dto4videostreaming.ErrAlreadyVerified)
+	removed := 0
+	for _, a := range k.events(chID) {
+		if a == "owner_removed" {
+			removed++
+		}
+	}
+	if removed != 4 {
+		t.Fatalf("displaced rows %d", removed)
+	}
 }
 
 // A repeat claim with a live code does not call YouTube.
@@ -185,20 +200,77 @@ func TestClaimLimitAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// live claims are never evicted: the 11th waits
+	// full, nothing older than 5 minutes: the 11th waits
 	_, err := k.f.ClaimChannel(k.ctx, "uk", dto4videostreaming.ClaimChannelRequest{Channel: chID})
 	isCode(t, err, dto4videostreaming.ErrLimitReached)
-	// expired claims fail verification, are not listed and make room
-	k.now = start.Add(time.Hour)
-	_, err = k.f.VerifyChannel(k.ctx, "ub", dto4videostreaming.ChannelRequest{ChannelID: chID})
-	isCode(t, err, dto4videostreaming.ErrClaimExpired)
-	_, err = k.f.VerifyChannel(k.ctx, "nobody", dto4videostreaming.ChannelRequest{ChannelID: chID})
-	isCode(t, err, dto4videostreaming.ErrClaimNotFound)
-	if mine, _ := k.f.ListMyChannels(k.ctx, "ub"); len(mine) != 0 {
-		t.Fatalf("expired claim listed %+v", mine)
-	}
+	// a checked claim is never evicted; the oldest unchecked one (ub) is
+	k.now = start.Add(5*time.Minute + 10*time.Second)
+	_, err = k.f.VerifyChannel(k.ctx, "ua", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrCodeNotInChannel)
 	if _, err := k.f.ClaimChannel(k.ctx, "uk", dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
 		t.Fatal(err)
+	}
+	_, err = k.f.VerifyChannel(k.ctx, "ub", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrClaimNotFound)
+	k.now = k.now.Add(10 * time.Second)
+	_, err = k.f.VerifyChannel(k.ctx, "ua", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrCodeNotInChannel) // still there
+	// expired claims fail verification, are not listed and make room
+	k.now = start.Add(time.Hour)
+	_, err = k.f.VerifyChannel(k.ctx, "uc", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrClaimExpired)
+	if mine, _ := k.f.ListMyChannels(k.ctx, "uc"); len(mine) != 0 {
+		t.Fatalf("expired claim listed %+v", mine)
+	}
+	if _, err := k.f.ClaimChannel(k.ctx, "ul", dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One user holds at most 3 live claims across channels.
+func TestClaimsPerUserCap(t *testing.T) {
+	k := newKit(t)
+	ids := []string{"UCb0000000000000000000b0", "UCb0000000000000000000b1", "UCb0000000000000000000b2", "UCb0000000000000000000b3"}
+	for _, id := range ids {
+		k.yt.ch[id] = YouTubeChannel{ID: id, Title: id}
+	}
+	for _, id := range ids[:3] {
+		if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: ids[3]})
+	isCode(t, err, dto4videostreaming.ErrLimitReached)
+	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: "@x" + ids[0][2:]}); err == nil {
+		t.Fatal("unknown handle claimed")
+	}
+	k.now = k.now.Add(16 * time.Minute) // all expired: room again
+	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: ids[3]}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A proof request on a verified channel stamps only the claim and is listed
+// as coowner_pending.
+func TestCoOwnerRequestTouchesOnlyTheClaim(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	before := k.channel(chID)
+	k.yt.ch[chID] = YouTubeChannel{ID: chID, Title: "Renamed", Handle: "@renamed"}
+	k.now = k.now.Add(time.Hour)
+	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
+		t.Fatal(err)
+	}
+	rec, ch := d.NewChannelRecord(youtubeRef(chID))
+	if err := k.db.Get(k.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if ch.Title != before.Title || ch.UpdatedByUserID != alice || ch.ExpiresAt != nil || len(ch.ClaimantUserIDs) != 1 {
+		t.Fatalf("touched %+v", ch)
+	}
+	bobs, _ := k.f.ListMyChannels(k.ctx, bob)
+	if len(bobs) != 1 || bobs[0].Status != "coowner_pending" {
+		t.Fatalf("%+v", bobs)
 	}
 }
 
@@ -304,38 +376,41 @@ func TestGetChannelErrors(t *testing.T) {
 	})
 }
 
-func TestOwners(t *testing.T) {
+func TestRemoveOwner(t *testing.T) {
 	k := newKit(t)
 	k.verified(chID)
 	req := func(u string) dto4videostreaming.OwnerRequest {
 		return dto4videostreaming.OwnerRequest{ChannelID: chID, UserID: u}
 	}
-	isCode(t, k.f.AddOwner(k.ctx, "", req(bob)), dto4videostreaming.ErrUnauthorized)
-	isCode(t, k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{ChannelID: chID}), dto4videostreaming.ErrBadRequest)
-	isCode(t, k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{UserID: bob}), dto4videostreaming.ErrBadRequest)
-	isCode(t, k.f.AddOwner(k.ctx, bob, req("u_x")), dto4videostreaming.ErrForbidden)
+	isCode(t, k.f.RemoveOwner(k.ctx, "", req(bob)), dto4videostreaming.ErrUnauthorized)
+	isCode(t, k.f.RemoveOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{ChannelID: chID}), dto4videostreaming.ErrBadRequest)
+	isCode(t, k.f.RemoveOwner(k.ctx, bob, req(alice)), dto4videostreaming.ErrForbidden)
 	isCode(t, k.f.RemoveOwner(k.ctx, alice, req(alice)), dto4videostreaming.ErrLastOwner)
 	if err := k.f.RemoveOwner(k.ctx, alice, req(bob)); err != nil {
 		t.Fatal(err) // not an owner: nothing to do
 	}
-	for _, u := range []string{bob, "u3", "u4", "u5"} {
-		if err := k.f.AddOwner(k.ctx, alice, req(u)); err != nil {
-			t.Fatal(err)
-		}
+	if err := k.prove(chID, bob); err != nil {
+		t.Fatal(err)
 	}
-	if err := k.f.AddOwner(k.ctx, alice, req(bob)); err != nil {
-		t.Fatal(err) // already an owner
+	k.forceOwners(chID, "legacy")
+	if err := k.f.RemoveOwner(k.ctx, bob, req("legacy")); err != nil {
+		t.Fatal(err)
 	}
-	isCode(t, k.f.AddOwner(k.ctx, alice, req("u6")), dto4videostreaming.ErrLimitReached)
 	if err := k.f.RemoveOwner(k.ctx, bob, req(alice)); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := k.f.GetChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID}); len(v.OwnerUserIDs) != 4 {
+	if v, _ := k.f.GetChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID}); len(v.OwnerUserIDs) != 1 || v.OwnerUserIDs[0] != bob {
 		t.Fatalf("owners %v", v.OwnerUserIDs)
+	}
+	if err := k.prove(chID, alice); err != nil {
+		t.Fatal(err) // a removed owner can always prove again
 	}
 	sweepAll(t, func(k *kit) func() error {
 		k.verified(chID)
-		return func() error { return k.f.AddOwner(k.ctx, alice, req(bob)) }
+		if err := k.prove(chID, bob); err != nil {
+			t.Fatal(err)
+		}
+		return func() error { return k.f.RemoveOwner(k.ctx, alice, req(bob)) }
 	})
 }
 

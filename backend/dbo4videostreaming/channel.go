@@ -50,6 +50,7 @@ type ChannelDbo struct {
 	Handle                string                                 `json:"handle,omitempty" firestore:"handle,omitempty"`
 	Verification          Verification                           `json:"verification" firestore:"verification"`
 	OwnerUserIDs          []string                               `json:"ownerUserIDs" firestore:"ownerUserIDs"`
+	OwnerProofs           map[string]time.Time                   `json:"ownerProofs,omitempty" firestore:"ownerProofs,omitempty"` // owner -> when they proved by description code
 	ClaimantUserIDs       []string                               `json:"claimantUserIDs,omitempty" firestore:"claimantUserIDs,omitempty"`
 	Spaces                map[string]SpaceLink                   `json:"spaces,omitempty" firestore:"spaces,omitempty"`
 	SpaceIDs              []string                               `json:"spaceIDs,omitempty" firestore:"spaceIDs,omitempty"`
@@ -128,6 +129,11 @@ func (c *ChannelDbo) Validate() error {
 	}
 	if len(c.Verification.Claims) > const4videostreaming.MaxPendingClaims {
 		return fmt.Errorf("channel: at most %d pending claims", const4videostreaming.MaxPendingClaims)
+	}
+	for userID := range c.OwnerProofs {
+		if !slices.Contains(c.OwnerUserIDs, userID) {
+			return errors.New("channel: an owner proof for a non-owner")
+		}
 	}
 	for userID, claim := range c.Verification.Claims {
 		if userID == "" || claim.Code == "" || claim.ExpiresAt.IsZero() {

@@ -194,7 +194,7 @@ func (f *Facade) leaveChannel(ctx context.Context, userID string, ref d.ChannelR
 		}
 		setClaims(ch, claims)
 		if owner {
-			ch.OwnerUserIDs = slices.DeleteFunc(slices.Clone(ch.OwnerUserIDs), func(id string) bool { return id == userID })
+			removeOwner(ch, userID)
 		}
 		ch.SyncIndexes()
 		touch(ch, userID, now)
@@ -205,7 +205,7 @@ func (f *Facade) leaveChannel(ctx context.Context, userID string, ref d.ChannelR
 			return nil
 		}
 		ev := dbo4videostreaming.NewEvent(c.ActionOwnerRemoved, userID, now)
-		ev.UserID = userID
+		ev.UserID, ev.Reason = userID, c.ReasonLeft
 		return f.insertEvent(ctx, tx, ref, ev)
 	})
 	if err != nil || !deleted {

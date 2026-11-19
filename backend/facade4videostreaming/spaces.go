@@ -53,6 +53,10 @@ func (f *Facade) LinkSpace(ctx context.Context, userID string, req dto4videostre
 		if err != nil {
 			return err
 		}
+		// Bounded race, accepted (review r2 N5): two LinkSpace calls on two
+		// different channels for the same Space can both read 4 and both
+		// commit, leaving 6; Firestore does not lock a query range. Rare,
+		// bounded by concurrent owners, and the next link is refused.
 		if len(others) >= c.MaxSpaceChannels {
 			return dto4videostreaming.ErrLimitReached
 		}

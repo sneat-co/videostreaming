@@ -149,12 +149,30 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 		case ch.IsOwner(userID):
 			return dto4videostreaming.ErrAlreadyVerified
 		}
+		others, err := queryAll(ctx, tx, d.SelectChannelsWhereContains(c.PlatformYouTube, "claimantUserIDs", userID))
+		if err != nil {
+			return err
+		}
+		live := 0
+		for _, o := range others {
+			if o.Key().ID.(string) == ref.ChannelID {
+				continue
+			}
+			if _, err := liveClaim(o.Data().(*dbo4videostreaming.ChannelDbo), userID, now); err == nil {
+				live++
+			}
+		}
+		if _, err := liveClaim(ch, userID, now); err != nil && live >= c.MaxClaimsPerUser {
+			return dto4videostreaming.ErrLimitReached
+		}
 		claim, err := f.addClaim(ch, userID, now)
 		if err != nil {
 			return err
 		}
-		refreshSnippet(ch, yt)
-		touch(ch, userID, now)
+		if !ch.IsVerified() { // a co-owner proof request stamps only the claim
+			refreshSnippet(ch, yt)
+			touch(ch, userID, now)
+		}
 		ch.SyncIndexes()
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
@@ -239,14 +257,26 @@ func setClaims(ch *dbo4videostreaming.ChannelDbo, claims map[string]dbo4videostr
 }
 
 // addClaim drops expired claims and keeps the caller's live code (a repeat
-// claim shows the same code) or adds a new one. Live claims are never
-// evicted: with MaxPendingClaims live ones it answers ErrLimitReached.
+// claim shows the same code) or adds a new one. When the channel's
+// MaxPendingClaims slots are full it evicts the oldest claim that was never
+// checked and is at least 5 minutes old; a checked claim is never evicted;
+// with none evictable it answers ErrLimitReached.
 func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) (dbo4videostreaming.Claim, error) {
 	claims := liveClaims(ch, now)
 	claim, ok := claims[userID]
 	if !ok {
 		if len(claims) >= c.MaxPendingClaims {
-			return claim, dto4videostreaming.ErrLimitReached
+			stale := ""
+			for uid, cl := range claims { // never checked and at least 5 minutes old
+				if cl.LastCheckedAt == nil && !now.Before(cl.ExpiresAt.Add(c.StaleClaimAge-c.ClaimTTL)) &&
+					(stale == "" || cl.ExpiresAt.Before(claims[stale].ExpiresAt)) {
+					stale = uid
+				}
+			}
+			if stale == "" {
+				return claim, dto4videostreaming.ErrLimitReached
+			}
+			delete(claims, stale)
 		}
 		claim = dbo4videostreaming.Claim{Code: f.newCode(), ExpiresAt: now.Add(c.ClaimTTL)}
 		claims[userID] = claim
@@ -258,9 +288,11 @@ func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now 
 // VerifyChannel checks that the caller's code is in the channel's public
 // description (YouTube channels.list, 1 quota unit; at most one check per
 // claim every 10 s, else ErrTooManyRequests). On a pending channel the first
-// verifier becomes its first owner. On a verified channel a valid proof adds
-// the caller as a co-owner (at most 5, else ErrLimitReached, with an
-// owner_added row); existing owners are never removed.
+// verifier becomes its first owner. Invariant: a valid proof always gets the
+// prover in. On a verified channel it adds the caller as a co-owner
+// (owner_added); at the 5-owner cap it first removes the earliest owner who
+// never proved (owner_removed, reason displaced_by_proof); only when all 5
+// proved does it answer ErrLimitReached.
 func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4videostreaming.ChannelRequest) (dto4videostreaming.ChannelView, error) {
 	var view dto4videostreaming.ChannelView
 	if err := validUser(userID); err != nil {
@@ -323,20 +355,34 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 		}
 		claims := liveClaims(ch, now)
 		delete(claims, userID)
-		ev := dbo4videostreaming.NewEvent(c.ActionVerified, userID, now)
+		events := []*dbo4videostreaming.EventDbo{dbo4videostreaming.NewEvent(c.ActionVerified, userID, now)}
 		if ch.IsVerified() {
+			added := dbo4videostreaming.NewEvent(c.ActionOwnerAdded, userID, now)
+			added.UserID, added.Reason = userID, c.ReasonProof
+			events = []*dbo4videostreaming.EventDbo{added}
 			if len(ch.OwnerUserIDs) >= c.MaxOwners {
-				return dto4videostreaming.ErrLimitReached
+				displaced := oldestUnproved(ch)
+				if displaced == "" {
+					return dto4videostreaming.ErrLimitReached
+				}
+				removeOwner(ch, displaced)
+				removed := dbo4videostreaming.NewEvent(c.ActionOwnerRemoved, userID, now)
+				removed.UserID, removed.Reason = displaced, c.ReasonDisplacedByProof
+				events = append(events, removed)
 			}
 			ch.OwnerUserIDs = append(slices.Clone(ch.OwnerUserIDs), userID)
-			ev = dbo4videostreaming.NewEvent(c.ActionOwnerAdded, userID, now)
-			ev.UserID = userID
 		} else {
 			ch.Verification.Status = c.VerificationVerified
 			ch.Verification.VerifiedAt, ch.Verification.VerifiedByUserID = &now, userID
 			ch.OwnerUserIDs = []string{userID}
+			ch.OwnerProofs = nil
 			ch.CreatedAt, ch.CreatedByUserID = now, userID
 		}
+		proofs := map[string]time.Time{userID: now}
+		for id, at := range ch.OwnerProofs {
+			proofs[id] = at
+		}
+		ch.OwnerProofs = proofs
 		setClaims(ch, claims)
 		refreshSnippet(ch, yt)
 		touch(ch, userID, now)
@@ -344,12 +390,28 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
 		}
-		return f.insertEvent(ctx, tx, ref, ev)
+		for _, ev := range events {
+			if err := f.insertEvent(ctx, tx, ref, ev); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return view, err
 	}
 	return f.GetChannel(ctx, userID, req)
+}
+
+// oldestUnproved is the earliest-added owner without a description-code
+// proof, or "" when every owner proved.
+func oldestUnproved(ch *dbo4videostreaming.ChannelDbo) string {
+	for _, id := range ch.OwnerUserIDs {
+		if _, proved := ch.OwnerProofs[id]; !proved {
+			return id
+		}
+	}
+	return ""
 }
 
 // provableClaim is the caller's live claim on a channel they do not own yet.
@@ -450,7 +512,7 @@ func (f *Facade) ListMyChannels(ctx context.Context, userID string) ([]dto4video
 		}
 		id := rec.Key().ID.(string)
 		pending = append(pending, dto4videostreaming.ChannelSummary{
-			Platform: c.PlatformYouTube, ChannelID: id, Title: ch.Title, Handle: ch.Handle, Status: c.VerificationPending,
+			Platform: c.PlatformYouTube, ChannelID: id, Title: ch.Title, Handle: ch.Handle, Status: claimStatus(ch),
 			Claim: &dto4videostreaming.ClaimView{Platform: c.PlatformYouTube, ChannelID: id, Title: ch.Title, Handle: ch.Handle, Code: claim.Code, ExpiresAt: claim.ExpiresAt},
 		})
 	}
@@ -464,18 +526,11 @@ func sortSummaries(s []dto4videostreaming.ChannelSummary) {
 	})
 }
 
-// AddOwner adds a co-owner (at most 5). The caller must be an owner.
-func (f *Facade) AddOwner(ctx context.Context, userID string, req dto4videostreaming.OwnerRequest) error {
-	return f.changeOwners(ctx, userID, req, true)
-}
-
 // RemoveOwner removes an owner (also the caller); the last owner stays
-// (ErrLastOwner): delete the channel instead.
+// (ErrLastOwner): delete the channel instead. There is no AddOwner in the
+// MVP: a description-code proof (VerifyChannel) is the only way in, and a
+// removed owner can always prove again.
 func (f *Facade) RemoveOwner(ctx context.Context, userID string, req dto4videostreaming.OwnerRequest) error {
-	return f.changeOwners(ctx, userID, req, false)
-}
-
-func (f *Facade) changeOwners(ctx context.Context, userID string, req dto4videostreaming.OwnerRequest, add bool) error {
 	if err := validUser(userID); err != nil {
 		return err
 	}
@@ -489,27 +544,42 @@ func (f *Facade) changeOwners(ctx context.Context, userID string, req dto4videos
 		if err != nil {
 			return err
 		}
-		has := slices.Contains(ch.OwnerUserIDs, req.UserID)
-		action := c.ActionOwnerAdded
 		switch {
-		case add && has, !add && !has:
+		case !slices.Contains(ch.OwnerUserIDs, req.UserID):
 			return nil // already so
-		case add && len(ch.OwnerUserIDs) >= c.MaxOwners:
-			return dto4videostreaming.ErrLimitReached
-		case add:
-			ch.OwnerUserIDs = append(slices.Clone(ch.OwnerUserIDs), req.UserID)
 		case len(ch.OwnerUserIDs) == 1:
 			return dto4videostreaming.ErrLastOwner
-		default:
-			action = c.ActionOwnerRemoved
-			ch.OwnerUserIDs = slices.DeleteFunc(slices.Clone(ch.OwnerUserIDs), func(id string) bool { return id == req.UserID })
 		}
+		removeOwner(ch, req.UserID)
 		touch(ch, userID, now)
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
 		}
-		ev := dbo4videostreaming.NewEvent(action, userID, now)
-		ev.UserID = req.UserID
+		ev := dbo4videostreaming.NewEvent(c.ActionOwnerRemoved, userID, now)
+		ev.UserID, ev.Reason = req.UserID, c.ReasonRemovedByOwner
 		return f.insertEvent(ctx, tx, ref, ev)
 	})
+}
+
+// removeOwner drops an owner and their proof.
+func removeOwner(ch *dbo4videostreaming.ChannelDbo, userID string) {
+	ch.OwnerUserIDs = slices.DeleteFunc(slices.Clone(ch.OwnerUserIDs), func(id string) bool { return id == userID })
+	if _, ok := ch.OwnerProofs[userID]; ok {
+		proofs := map[string]time.Time{}
+		for id, at := range ch.OwnerProofs {
+			if id != userID {
+				proofs[id] = at
+			}
+		}
+		ch.OwnerProofs = proofs
+	}
+}
+
+// claimStatus is "pending" for a first claim and "coowner_pending" for a
+// proof request on a verified channel.
+func claimStatus(ch *dbo4videostreaming.ChannelDbo) string {
+	if ch.IsVerified() {
+		return c.StatusCoOwnerPending
+	}
+	return c.VerificationPending
 }

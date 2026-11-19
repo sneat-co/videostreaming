@@ -159,7 +159,6 @@ func TestJourneyAndCanary(t *testing.T) {
 	if p := s.ok("GET", "presets", "")["presets"].([]any); len(p) != 8 {
 		t.Fatalf("presets %v", p)
 	}
-	s.ok("POST", "add_channel_owner", `{"channelID":"`+chID+`","userID":"u_bob"}`)
 	s.ok("POST", "remove_channel_owner", `{"channelID":"`+chID+`","userID":"u_bob"}`)
 	s.ok("POST", "delete_background", `{"channelID":"`+chID+`","backgroundID":"`+bg["id"].(string)+`"}`)
 	s.ok("POST", "unlink_space", `{"channelID":"`+chID+`","spaceID":"sp_1"}`)

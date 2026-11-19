@@ -3,6 +3,7 @@ package dto4videostreaming
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -295,6 +296,9 @@ func (r SetDefaultsRequest) Validate() error {
 	if p := r.PortraitDestinationID; p != nil && *p != "" {
 		if err := ValidateDestinationID(*p); err != nil {
 			return err
+		}
+		if ids := r.LandscapeDestinationIDs; ids != nil && slices.Contains(*ids, *p) {
+			return Invalid("a destination is landscape or portrait, not both")
 		}
 	}
 	if r.Background != nil {
