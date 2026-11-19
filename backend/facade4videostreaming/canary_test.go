@@ -38,7 +38,7 @@ func assertNoCanary(t *testing.T, label string, v any, allowCiphertext bool) {
 			}
 		case reflect.Slice, reflect.Array:
 			if rv.Type().Elem().Kind() == reflect.Uint8 {
-				if !(allowCiphertext && strings.HasSuffix(path, ".Ciphertext")) && bytes.Contains(rv.Bytes(), []byte(canary)) {
+				if (!allowCiphertext || !strings.HasSuffix(path, ".Ciphertext")) && bytes.Contains(rv.Bytes(), []byte(canary)) {
 					t.Fatalf("%s%s holds the canary", label, path)
 				}
 				return
