@@ -1,0 +1,352 @@
+package facade4videostreaming
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dal-go/dalgo/dal"
+	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
+)
+
+func TestParseChannelLocator(t *testing.T) {
+	for in, want := range map[string]string{
+		chID:        chID,
+		" " + chID:  chID,
+		"@alexlive": "@alexlive",
+		"https://www.youtube.com/channel/" + chID:          chID,
+		"youtube.com/@alexlive/videos":                     "@alexlive",
+		"https://m.youtube.com/@alexlive":                  "@alexlive",
+		"http://YouTube.com/channel/" + chID + "/featured": chID,
+	} {
+		got, err := ParseChannelLocator(in)
+		if err != nil || got != want {
+			t.Errorf("%q -> %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"@", "@a/b", "https://evil.com/@x", "https://youtube.com/watch?v=1", "https://youtube.com/channel/short", "%zz://x", "@" + strings.Repeat("a", 100)} {
+		if _, err := ParseChannelLocator(in); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+			t.Errorf("%q accepted: %v", in, err)
+		}
+	}
+}
+
+func TestClaimAndVerify(t *testing.T) {
+	k := newKit(t)
+	claim, err := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: "@alexlive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim.ChannelID != chID || !strings.HasPrefix(claim.Code, "askstage-") || len(claim.Code) != len("askstage-")+6 ||
+		!claim.ExpiresAt.Equal(k.now.Add(15*time.Minute)) || claim.Title != "Alex Live" || claim.Handle != "@alexlive" {
+		t.Fatalf("claim %+v", claim)
+	}
+	// a repeat claim shows the same code
+	again, _ := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	if again.Code != claim.Code {
+		t.Fatal("repeat claim changed the code")
+	}
+	// bob's pending claim does not block alice
+	bobClaim, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	if err != nil || bobClaim.Code == claim.Code {
+		t.Fatalf("bob claim %v %v", bobClaim, err)
+	}
+	mine, _ := k.f.ListMyChannels(k.ctx, alice)
+	if len(mine) != 1 || mine[0].Claim == nil || mine[0].Claim.Code != claim.Code || mine[0].Status != "pending" {
+		t.Fatalf("my channels %+v", mine)
+	}
+	// an owner-only read is refused while pending
+	_, err = k.f.GetChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrForbidden)
+
+	// verify without the code in the description
+	_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrCodeNotInChannel)
+	k.setDescription(chID, "Live AMA every Friday "+claim.Code)
+	view, err := k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != "verified" || len(view.OwnerUserIDs) != 1 || view.OwnerUserIDs[0] != alice || view.Default.Preset != "sunrise-soft" || len(view.Presets) != 8 {
+		t.Fatalf("view %+v", view)
+	}
+	// bob is too late: first verifier wins
+	k.setDescription(chID, bobClaim.Code)
+	_, err = k.f.VerifyChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrAlreadyVerified)
+	_, err = k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	isCode(t, err, dto4videostreaming.ErrAlreadyVerified)
+	mine, _ = k.f.ListMyChannels(k.ctx, alice)
+	if len(mine) != 1 || mine[0].Claim != nil || mine[0].Status != "verified" {
+		t.Fatalf("my channels after verify %+v", mine)
+	}
+	if bobs, _ := k.f.ListMyChannels(k.ctx, bob); len(bobs) != 0 {
+		t.Fatalf("bob still sees %+v", bobs)
+	}
+	if got := k.events(chID); len(got) != 1 || got[0] != "verified" {
+		t.Fatalf("events %v", got)
+	}
+}
+
+func TestClaimErrors(t *testing.T) {
+	k := newKit(t)
+	_, err := k.f.ClaimChannel(k.ctx, "", dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	isCode(t, err, dto4videostreaming.ErrUnauthorized)
+	_, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{})
+	isCode(t, err, dto4videostreaming.ErrBadRequest)
+	_, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: "https://evil.com"})
+	isCode(t, err, dto4videostreaming.ErrBadRequest)
+	_, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: "@nobody"})
+	isCode(t, err, dto4videostreaming.ErrChannelNotFound)
+	k.yt.err = errBoom
+	_, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	isCode(t, err, dto4videostreaming.ErrYouTubeUnavailable)
+	k.yt.err = nil
+	k.yt.ch["UCbadbadbadbadbadbadbadb"] = YouTubeChannel{ID: chID}
+	_, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: "UCbadbadbadbadbadbadbadb"})
+	isCode(t, err, dto4videostreaming.ErrYouTubeUnavailable)
+	k.f.o.YouTube = nil
+	_, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+}
+
+func TestClaimSnippetBounds(t *testing.T) {
+	k := newKit(t)
+	k.yt.ch[chID] = YouTubeChannel{ID: chID, Title: "  " + strings.Repeat("é", 150), Handle: "alexlive"}
+	claim, err := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	if err != nil || len([]rune(claim.Title)) != 100 || claim.Handle != "@alexlive" {
+		t.Fatalf("%+v %v", claim, err)
+	}
+	k.yt.ch[chID] = YouTubeChannel{ID: chID, Handle: "@" + strings.Repeat("h", 120)}
+	claim, err = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	if err != nil || claim.Title != chID || claim.Handle != "" {
+		t.Fatalf("%+v %v", claim, err)
+	}
+}
+
+func TestClaimEvictsOldestAndExpires(t *testing.T) {
+	k := newKit(t)
+	start := k.now
+	var first string
+	for i := 0; i < 11; i++ {
+		k.now = start.Add(time.Duration(i) * time.Second)
+		cl, err := k.f.ClaimChannel(k.ctx, "u"+string(rune('a'+i)), dto4videostreaming.ClaimChannelRequest{Channel: chID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = cl.Code
+		}
+	}
+	// the first claim was evicted
+	_, err := k.f.VerifyChannel(k.ctx, "ua", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrClaimNotFound)
+	_ = first
+	// expired claims drop on the next claim and fail verification
+	k.now = start.Add(time.Hour)
+	_, err = k.f.VerifyChannel(k.ctx, "ub", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrClaimExpired)
+	if mine, _ := k.f.ListMyChannels(k.ctx, "ub"); len(mine) != 0 {
+		t.Fatalf("expired claim listed %+v", mine)
+	}
+	if _, err := k.f.ClaimChannel(k.ctx, "uz", dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyErrors(t *testing.T) {
+	k := newKit(t)
+	_, err := k.f.VerifyChannel(k.ctx, "", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrUnauthorized)
+	_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: "x"})
+	isCode(t, err, dto4videostreaming.ErrBadRequest)
+	_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrChannelNotFound)
+	claim, _ := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	k.setDescription(chID, claim.Code)
+	k.yt.err = errBoom
+	_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrYouTubeUnavailable)
+	k.yt.err = nil
+}
+
+func TestVerifyClaimRace(t *testing.T) {
+	k := newKit(t)
+	claim, _ := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	k.f.o.YouTube = codeSwapYouTube{k: k, code: claim.Code}
+	_, err := k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrClaimExpired)
+}
+
+// codeSwapYouTube lets alice's claim expire and re-claims (a new code)
+// while still answering with the old code in the description.
+type codeSwapYouTube struct {
+	k    *kit
+	code string
+}
+
+func (s codeSwapYouTube) LookupChannel(ctx context.Context, id string) (YouTubeChannel, error) {
+	s.k.now = s.k.now.Add(16 * time.Minute)
+	s.k.f.o.YouTube = s.k.yt
+	if _, err := s.k.f.ClaimChannel(ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: id}); err != nil {
+		return YouTubeChannel{}, err
+	}
+	return YouTubeChannel{ID: id, Title: "Alex Live", Description: s.code}, nil
+}
+
+func TestClaimVerifyFaults(t *testing.T) {
+	sweepAll(t, func(k *kit) func() error {
+		return func() error {
+			claim, err := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+			if err != nil {
+				return err
+			}
+			k.setDescription(chID, claim.Code)
+			_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+			return err
+		}
+	})
+}
+
+func TestDatabaseUnavailable(t *testing.T) {
+	k := newKit(t)
+	k.f.db = func(context.Context) (dal.DB, error) { return nil, errBoom }
+	_, err := k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	_, err = k.f.GetChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	_, err = k.f.ListMyChannels(k.ctx, alice)
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	_, err = k.f.ListSpaceChannels(k.ctx, alice, space1)
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	err = k.f.DeleteUserData(k.ctx, alice)
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	_, err = k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	err = k.f.ForgetDestination(k.ctx, alice, dto4videostreaming.DestinationRequest{ChannelID: chID, DestinationID: "abcdef"})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+}
+
+func TestGetChannelErrors(t *testing.T) {
+	k := newKit(t)
+	_, err := k.f.GetChannel(k.ctx, "", dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrUnauthorized)
+	_, err = k.f.GetChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{})
+	isCode(t, err, dto4videostreaming.ErrBadRequest)
+	_, err = k.f.ListMyChannels(k.ctx, "a/b")
+	isCode(t, err, dto4videostreaming.ErrUnauthorized)
+	k.verified(chID)
+	k.linked(chID, space1)
+	sweepAll(t, func(k *kit) func() error {
+		k.verified(chID)
+		k.linked(chID, space1)
+		k.saveDest(chID, "landscape", canary)
+		return func() error {
+			if _, err := k.f.ListMyChannels(k.ctx, alice); err != nil {
+				return err
+			}
+			_, err := k.f.GetChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+			return err
+		}
+	})
+}
+
+func TestOwners(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	req := func(u string) dto4videostreaming.OwnerRequest {
+		return dto4videostreaming.OwnerRequest{ChannelID: chID, UserID: u}
+	}
+	isCode(t, k.f.AddOwner(k.ctx, "", req(bob)), dto4videostreaming.ErrUnauthorized)
+	isCode(t, k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{ChannelID: chID}), dto4videostreaming.ErrBadRequest)
+	isCode(t, k.f.AddOwner(k.ctx, alice, dto4videostreaming.OwnerRequest{UserID: bob}), dto4videostreaming.ErrBadRequest)
+	isCode(t, k.f.AddOwner(k.ctx, bob, req("u_x")), dto4videostreaming.ErrForbidden)
+	isCode(t, k.f.RemoveOwner(k.ctx, alice, req(alice)), dto4videostreaming.ErrLastOwner)
+	if err := k.f.RemoveOwner(k.ctx, alice, req(bob)); err != nil {
+		t.Fatal(err) // not an owner: nothing to do
+	}
+	for _, u := range []string{bob, "u3", "u4", "u5"} {
+		if err := k.f.AddOwner(k.ctx, alice, req(u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := k.f.AddOwner(k.ctx, alice, req(bob)); err != nil {
+		t.Fatal(err) // already an owner
+	}
+	isCode(t, k.f.AddOwner(k.ctx, alice, req("u6")), dto4videostreaming.ErrLimitReached)
+	if err := k.f.RemoveOwner(k.ctx, bob, req(alice)); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := k.f.GetChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID}); len(v.OwnerUserIDs) != 4 {
+		t.Fatalf("owners %v", v.OwnerUserIDs)
+	}
+	sweepAll(t, func(k *kit) func() error {
+		k.verified(chID)
+		return func() error { return k.f.AddOwner(k.ctx, alice, req(bob)) }
+	})
+}
+
+// bob verifies while alice's verification is between its read and its
+// transaction: alice gets ErrAlreadyVerified.
+type bobFirstYouTube struct {
+	k       *kit
+	bobCode string
+}
+
+func (b bobFirstYouTube) LookupChannel(ctx context.Context, id string) (YouTubeChannel, error) {
+	b.k.f.o.YouTube = b.k.yt
+	b.k.setDescription(id, b.bobCode)
+	if _, err := b.k.f.VerifyChannel(ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: id}); err != nil {
+		return YouTubeChannel{}, err
+	}
+	return YouTubeChannel{ID: id, Title: "Alex Live", Description: "alice code askstage-"}, nil
+}
+
+func TestVerifyLosesRace(t *testing.T) {
+	k := newKit(t)
+	a, _ := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	b, _ := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	k.f.o.YouTube = bobFirstYouTubeWith{bobFirstYouTube{k: k, bobCode: b.Code}, a.Code}
+	_, err := k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrAlreadyVerified)
+}
+
+type bobFirstYouTubeWith struct {
+	bobFirstYouTube
+	aliceCode string
+}
+
+func (b bobFirstYouTubeWith) LookupChannel(ctx context.Context, id string) (YouTubeChannel, error) {
+	yt, err := b.bobFirstYouTube.LookupChannel(ctx, id)
+	yt.Description = b.aliceCode
+	return yt, err
+}
+
+func TestDefaultsAndOrdering(t *testing.T) {
+	f := New(nil, Options{})
+	if f.o.Now().IsZero() || f.o.CodePrefix != "askstage-" || f.o.Logger == nil || len(f.newDestinationID()) != 6 || len(f.Presets()) != 8 {
+		t.Fatal("defaults")
+	}
+	k := newKit(t)
+	k.verified(chID2) // "Brand"
+	k.verified(chID)  // "Alex Live"
+	mine, _ := k.f.ListMyChannels(k.ctx, alice)
+	if len(mine) != 2 || mine[0].ChannelID != chID {
+		t.Fatalf("order %+v", mine)
+	}
+	start := k.now
+	for i, at := range []int{2, 1, 1} {
+		k.now = start.Add(time.Duration(at) * time.Minute)
+		k.saveDest(chID, "landscape", canary)
+		if _, err := k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK, Title: string(rune('a' + i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := k.channel(chID)
+	if !v.Destinations[0].UpdatedAt.Equal(start.Add(time.Minute)) || v.Backgrounds[2].Title != "a" ||
+		v.Destinations[0].ID > v.Destinations[1].ID {
+		t.Fatalf("order %+v %+v", v.Destinations, v.Backgrounds)
+	}
+}
