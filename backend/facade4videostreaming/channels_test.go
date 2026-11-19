@@ -539,3 +539,29 @@ func TestClaimCapRechecksInTransaction(t *testing.T) {
 	_, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: ids[3]})
 	isCode(t, err, dto4videostreaming.ErrLimitReached)
 }
+
+// A repeat claim by /user/ URL at the 3-claim cap answers the live code.
+func TestRepeatUserURLClaimAtCap(t *testing.T) {
+	k := newKit(t)
+	ids := []string{"UCd0000000000000000000d0", "UCd0000000000000000000d1"}
+	for _, id := range ids {
+		k.yt.ch[id] = YouTubeChannel{ID: id, Title: id}
+	}
+	k.yt.ch["user:alexlive"] = k.yt.ch[chID]
+	first, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: "https://www.youtube.com/user/alexlive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: "https://www.youtube.com/user/alexlive"})
+	if err != nil || again.Code != first.Code {
+		t.Fatalf("%+v %v", again, err)
+	}
+	k.yt.ch["user:other"] = k.yt.ch[chID2]
+	_, err = k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: "https://www.youtube.com/user/other"})
+	isCode(t, err, dto4videostreaming.ErrLimitReached) // a new channel is still refused
+}

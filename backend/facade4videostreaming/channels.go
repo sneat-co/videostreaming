@@ -133,13 +133,17 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 		return repeat, err
 	}
 	// Refuse at the per-user cap before spending YouTube quota (rechecked in
-	// the transaction).
-	live, err := liveClaimCount(ctx, db, userID, "", f.now())
-	if err != nil {
-		return view, err
-	}
-	if live >= c.MaxClaimsPerUser {
-		return view, dto4videostreaming.ErrLimitReached
+	// the transaction). A "user:" locator names its channel only after the
+	// lookup, so it may be a repeat of a live claim: the transaction decides
+	// (it excludes the resolved channel from the count).
+	if !strings.HasPrefix(locator, UserLocatorPrefix) {
+		live, err := liveClaimCount(ctx, db, userID, "", f.now())
+		if err != nil {
+			return view, err
+		}
+		if live >= c.MaxClaimsPerUser {
+			return view, dto4videostreaming.ErrLimitReached
+		}
 	}
 	yt, err := f.lookup(ctx, locator)
 	if err != nil {

@@ -43,7 +43,7 @@ func New(f *facade4videostreaming.Facade, auth Authenticate, logger *slog.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &API{f: f, auth: auth, logger: logger, youtube: newLimiter(youtubeBurst, youtubePerMin, time.Now)}
+	return &API{f: f, auth: auth, logger: logger, youtube: newLimiter(youtubeBurst, youtubePerMin, youtubePerDay, time.Now)}
 }
 
 // Route is one registered endpoint.
