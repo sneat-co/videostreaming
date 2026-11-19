@@ -17,6 +17,9 @@ const (
 	DestinationsCollection = "destinations"
 	BackgroundsCollection  = "backgrounds"
 	EventsCollection       = "streamEvents"
+	// HandlesCollection is the handle lookup index:
+	// ext/videostreaming/platforms/{platform}/handles/{handleLower}.
+	HandlesCollection = "handles"
 )
 
 // PlatformYouTube is the only platform of the MVP. Twitch, Kick etc. become

@@ -187,3 +187,25 @@ func TestEvent(t *testing.T) {
 		t.Error("TTL")
 	}
 }
+
+func TestHandleValidate(t *testing.T) {
+	ok := HandleDbo{ChannelID: "UCa1B2c3D4e5F6g7H8i9J0kL", Handle: "@AlexLive", UpdatedAt: now}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]func(h *HandleDbo){
+		"channelID":  func(h *HandleDbo) { h.ChannelID = "UCshort" },
+		"no @":       func(h *HandleDbo) { h.Handle = "alexlive" },
+		"bare @":     func(h *HandleDbo) { h.Handle = "@" },
+		"too long":   func(h *HandleDbo) { h.Handle = "@" + strings.Repeat("a", 100) },
+		"no updated": func(h *HandleDbo) { h.UpdatedAt = time.Time{} },
+		"slash":      func(h *HandleDbo) { h.Handle = "@alex/live" },
+		"space":      func(h *HandleDbo) { h.Handle = "@alex live" },
+	} {
+		h := ok
+		bad(&h)
+		if h.Validate() == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

@@ -5,6 +5,7 @@
 //	  …/destinations/{destinationID}
 //	  …/backgrounds/{backgroundID}
 //	  …/streamEvents/{eventID}
+//	ext/videostreaming/platforms/{platform}/handles/{handleLower}
 package dal4videostreaming
 
 import (
@@ -54,6 +55,18 @@ func NewChannelKey(ref ChannelRef) *record.Key {
 func NewChannelRecord(ref ChannelRef) (record.Record, *dbo4videostreaming.ChannelDbo) {
 	dbo := new(dbo4videostreaming.ChannelDbo)
 	return record.NewRecordWithData(NewChannelKey(ref), dbo), dbo
+}
+
+// NewHandleKey is …/platforms/{platform}/handles/{handleLower}: handleLower is
+// the stored "@"-prefixed handle, lowercased.
+func NewHandleKey(platform, handleLower string) *record.Key {
+	return record.NewKeyWithParentAndID(NewPlatformKey(platform), c.HandlesCollection, handleLower)
+}
+
+// NewHandleRecord binds a key to a fresh handle DBO.
+func NewHandleRecord(platform, handleLower string) (record.Record, *dbo4videostreaming.HandleDbo) {
+	dbo := new(dbo4videostreaming.HandleDbo)
+	return record.NewRecordWithData(NewHandleKey(platform, handleLower), dbo), dbo
 }
 
 // NewDestinationKey is …/destinations/{destinationID}.

@@ -85,7 +85,8 @@ func (f *Facade) lookup(ctx context.Context, idOrHandle string) (YouTubeChannel,
 	return ch, nil
 }
 
-// refreshSnippet copies the public title and handle (bounded) onto the record.
+// refreshSnippet copies the public title and handle (bounded) onto the
+// record. Its callers keep the handles index in step (readHandleSync).
 func refreshSnippet(ch *dbo4videostreaming.ChannelDbo, yt YouTubeChannel) {
 	ch.Title = truncateRunes(strings.TrimSpace(yt.Title), 100)
 	if ch.Title == "" {
@@ -177,13 +178,22 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 		if err != nil {
 			return err
 		}
+		var handles handleSync
 		if !ch.IsVerified() { // a co-owner proof request stamps only the claim
+			oldHandle := ch.Handle
 			refreshSnippet(ch, yt)
 			touch(ch, userID, now)
+			// An unverified claim never takes a handle another channel holds.
+			if handles, err = readHandleSync(ctx, tx, ref, oldHandle, ch.Handle, false, now); err != nil {
+				return err
+			}
 		}
 		ch.SyncIndexes()
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
+		}
+		if err := handles.apply(ctx, tx); err != nil {
+			return err
 		}
 		view = claimView(ref, ch, claim)
 		return nil
@@ -388,11 +398,20 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 		}
 		ch.OwnerProofs = proofs
 		setClaims(ch, claims)
+		oldHandle := ch.Handle
 		refreshSnippet(ch, yt)
 		touch(ch, userID, now)
 		ch.SyncIndexes()
+		// The latest verify wins the handle (overwrite).
+		handles, err := readHandleSync(ctx, tx, ref, oldHandle, ch.Handle, true, now)
+		if err != nil {
+			return err
+		}
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
+		}
+		if err := handles.apply(ctx, tx); err != nil {
+			return err
 		}
 		for _, ev := range events {
 			if err := f.insertEvent(ctx, tx, ref, ev); err != nil {
