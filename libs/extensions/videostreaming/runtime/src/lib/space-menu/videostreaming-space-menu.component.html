@@ -29,5 +29,16 @@
     </ion-select>
   </ion-item>
 
+  <ion-item
+    tappable
+    [routerLink]="spacePageUrl('channels')"
+    routerDirection="root"
+    [disabled]="$disabled()"
+    (click)="closeMenu()"
+  >
+    <ion-icon name="videocam-outline" slot="start" />
+    <ion-label>Streaming channels</ion-label>
+  </ion-item>
+
   <sneat-auth-menu-item />
 </ion-list>

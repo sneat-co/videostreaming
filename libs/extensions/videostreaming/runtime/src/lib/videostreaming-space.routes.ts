@@ -13,6 +13,11 @@ export const videostreamingSpaceRoutes: Route[] = [
         component: VideostreamingSpaceMenuComponent,
         outlet: 'menu',
       },
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: 'channels',
+      },
       ...videostreamingRoutes,
     ],
   },
