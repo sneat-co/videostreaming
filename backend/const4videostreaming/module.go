@@ -16,7 +16,7 @@ const (
 	ChannelsCollection     = "channels"
 	DestinationsCollection = "destinations"
 	BackgroundsCollection  = "backgrounds"
-	EventsCollection       = "events"
+	EventsCollection       = "streamEvents"
 )
 
 // PlatformYouTube is the only platform of the MVP. Twitch, Kick etc. become

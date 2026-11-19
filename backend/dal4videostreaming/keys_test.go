@@ -20,13 +20,13 @@ func TestKeys(t *testing.T) {
 		NewChannelKey(ref).String():                 base,
 		NewDestinationKey(ref, "d7Qa2m").String():   base + "/destinations/d7Qa2m",
 		NewBackgroundKey(ref, "bg_k2Pz00").String(): base + "/backgrounds/bg_k2Pz00",
-		NewEventKey(ref, "ev_1").String():           base + "/events/ev_1",
+		NewEventKey(ref, "ev_1").String():           base + "/streamEvents/ev_1",
 		ref.AccountID("d7Qa2m"):                     "youtube/UCa1B2c3D4e5F6g7H8i9J0kL/d7Qa2m",
 		ref.MediaTargetID("bg_k2Pz00"):              "youtube/UCa1B2c3D4e5F6g7H8i9J0kL/bg_k2Pz00",
 		NewChannelsRef("youtube").Name():            "channels",
 		NewDestinationsRef(ref).Name():              "destinations",
 		NewBackgroundsRef(ref).Name():               "backgrounds",
-		NewEventsRef(ref).Name():                    "events",
+		NewEventsRef(ref).Name():                    "streamEvents",
 	} {
 		if got != want {
 			t.Errorf("%q, want %q", got, want)

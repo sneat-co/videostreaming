@@ -115,7 +115,7 @@ func ValidateImageSize(width, height int) error {
 	return nil
 }
 
-// EventDbo is one append-only audit row …/channels/{channelID}/events/{eventID}.
+// EventDbo is one append-only audit row …/channels/{channelID}/streamEvents/{eventID}.
 // It carries IDs and keyLast4 only, never key material.
 type EventDbo struct {
 	Action        string    `json:"action" firestore:"action"`

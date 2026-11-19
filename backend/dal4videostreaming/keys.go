@@ -4,7 +4,7 @@
 //	ext/videostreaming/platforms/{platform}/channels/{channelID}
 //	  …/destinations/{destinationID}
 //	  …/backgrounds/{backgroundID}
-//	  …/events/{eventID}
+//	  …/streamEvents/{eventID}
 package dal4videostreaming
 
 import (
@@ -88,7 +88,7 @@ func NewBackgroundRecord(ref ChannelRef, id string) (record.Record, *dbo4videost
 	return record.NewRecordWithData(NewBackgroundKey(ref, id), dbo), dbo
 }
 
-// NewEventKey is …/events/{eventID}.
+// NewEventKey is …/streamEvents/{eventID}.
 func NewEventKey(ref ChannelRef, eventID string) *record.Key {
 	return record.NewKeyWithParentAndID(NewChannelKey(ref), c.EventsCollection, eventID)
 }

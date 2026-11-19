@@ -28,7 +28,7 @@ and the go-live resolution AskStage calls.
 ext/videostreaming/platforms/youtube/channels/{channelID}
   …/destinations/{destinationID}   max 6, key sealed, orientation-tagged
   …/backgrounds/{backgroundID}     max 5, mediaID only
-  …/events/{eventID}               audit, TTL on expiresAt (400 days)
+  …/streamEvents/{eventID}               audit, TTL on expiresAt (400 days)
 ```
 
 | Package | What it is |
