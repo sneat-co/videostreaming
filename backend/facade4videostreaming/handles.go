@@ -43,7 +43,11 @@ func readHandleSync(ctx context.Context, tx dal.ReadSession, ref d.ChannelRef, o
 		}
 		sync.del = key
 	}
-	if newLower == "" {
+	want := dbo4videostreaming.HandleDbo{ChannelID: ref.ChannelID, Handle: newHandle, UpdatedAt: now}
+	if newLower == "" || want.Validate() != nil {
+		// No handle, or one no document can hold (refreshSnippet keeps
+		// YouTube's text): the channel is not found by handle until a
+		// refresh brings a valid one.
 		return sync, nil
 	}
 	rec, dbo, found, err := getHandle(ctx, tx, ref.Platform, newLower)
@@ -53,7 +57,7 @@ func readHandleSync(ctx context.Context, tx dal.ReadSession, ref d.ChannelRef, o
 	if found && dbo.ChannelID != ref.ChannelID && !overwrite {
 		return sync, nil
 	}
-	*dbo = dbo4videostreaming.HandleDbo{ChannelID: ref.ChannelID, Handle: newHandle, UpdatedAt: now}
+	*dbo = want
 	sync.set = rec
 	return sync, nil
 }

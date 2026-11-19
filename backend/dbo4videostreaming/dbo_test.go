@@ -199,6 +199,8 @@ func TestHandleValidate(t *testing.T) {
 		"bare @":     func(h *HandleDbo) { h.Handle = "@" },
 		"too long":   func(h *HandleDbo) { h.Handle = "@" + strings.Repeat("a", 100) },
 		"no updated": func(h *HandleDbo) { h.UpdatedAt = time.Time{} },
+		"slash":      func(h *HandleDbo) { h.Handle = "@alex/live" },
+		"space":      func(h *HandleDbo) { h.Handle = "@alex live" },
 	} {
 		h := ok
 		bad(&h)

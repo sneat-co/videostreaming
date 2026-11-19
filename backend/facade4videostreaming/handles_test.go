@@ -227,3 +227,24 @@ func TestHandleSyncApplyFaults(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleIndexSkipsAnUnwritableHandle(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	for i, bad := range []string{"@", "@alex/live"} {
+		k.setHandle(chID, bad)
+		if err := k.prove(chID, []string{bob, "u_dave"}[i]); err != nil {
+			t.Fatalf("%q: %v", bad, err)
+		}
+		if k.handleDoc("@alexlive") != "" {
+			t.Fatalf("%q: the old document stays", bad)
+		}
+		if _, err := k.f.ResolveHandle(k.ctx, "youtube", bad); err == nil {
+			t.Fatalf("%q resolves", bad)
+		}
+		k.setHandle(chID, "@alexlive")
+		if err := k.prove(chID, []string{"u_carol", "u_erin"}[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
