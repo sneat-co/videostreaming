@@ -73,7 +73,7 @@ func (lib) Asset(context.Context, string) (f4.MediaAsset, error) {
 	return f4.MediaAsset{MediaID: media, Status: "ready", Access: "public", ContentType: "image/png", Size: 1 << 20, Width: 1920, Height: 1080, CreatedBy: "u_alice"}, nil
 }
 func (lib) Link(context.Context, string, string, string, f4.MediaTarget, string) error { return nil }
-func (lib) Unlink(context.Context, string, f4.MediaTarget, string) error               { return nil }
+func (lib) Unlink(context.Context, string, string, f4.MediaTarget, string) error       { return nil }
 func (lib) VariantURL(id, v string) string                                             { return "https://media.sneat.co/m/" + id + "/" + v }
 
 type server struct {

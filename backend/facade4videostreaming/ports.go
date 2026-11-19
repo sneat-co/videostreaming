@@ -94,8 +94,11 @@ type MediaLibrary interface {
 	Asset(ctx context.Context, mediaID string) (MediaAsset, error)
 	// Link adds a durable link; requestID makes a retry idempotent.
 	Link(ctx context.Context, userID, requestID, mediaID string, target MediaTarget, role string) error
-	// Unlink removes the link; the media module's orphan grace then purges.
-	Unlink(ctx context.Context, userID string, target MediaTarget, role string) error
+	// Unlink removes the link of mediaID on target; the media module's orphan
+	// grace then purges. It is called AFTER the background record is deleted
+	// (see DeleteBackground), so the host's target adapter must take mediaID
+	// from this call, not read it from the background record.
+	Unlink(ctx context.Context, userID, mediaID string, target MediaTarget, role string) error
 	// VariantURL is the public URL of a variant, e.g.
 	// https://media.sneat.co/m/{mediaID}/stream-landscape.
 	VariantURL(mediaID, variant string) string

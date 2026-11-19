@@ -37,7 +37,8 @@ func TestBackgrounds(t *testing.T) {
 	if v := k.channel(chID); v.Default.Preset != "sunrise-soft" || len(v.Backgrounds) != 0 {
 		t.Fatalf("after delete %+v", v)
 	}
-	if len(k.media.unlinked) != 1 {
+	// the record is gone before the unlink: the mediaID travels in the call
+	if len(k.media.unlinked) != 1 || k.media.unlinked[0] != mediaOK+"|youtube/"+chID+"/"+bg.ID {
 		t.Fatalf("unlinked %v", k.media.unlinked)
 	}
 	// deleting again is a no-op

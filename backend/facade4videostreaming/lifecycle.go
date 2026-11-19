@@ -36,7 +36,7 @@ func (f *Facade) DeleteChannel(ctx context.Context, userID string, req dto4video
 }
 
 func (f *Facade) deleteChannel(ctx context.Context, userID string, ref d.ChannelRef, checkOwner bool) error {
-	var mediaTargets []MediaTarget
+	var mediaTargets []mediaRelease
 	err := f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		chRec, ch, err := getChannel(ctx, tx, ref)
 		if err != nil {
@@ -56,12 +56,12 @@ func (f *Facade) deleteChannel(ctx context.Context, userID string, ref d.Channel
 
 // deleteChannelTx deletes a channel read in tx with its destinations and
 // backgrounds and unlinks its Spaces; it returns the media links to release.
-func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransaction, ref d.ChannelRef, chRec record.Record, ch *dbo4videostreaming.ChannelDbo) ([]MediaTarget, error) {
+func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransaction, ref d.ChannelRef, chRec record.Record, ch *dbo4videostreaming.ChannelDbo) ([]mediaRelease, error) {
 	destKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewDestinationsRef(ref)))
 	if err != nil {
 		return nil, err
 	}
-	bgKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewBackgroundsRef(ref)))
+	bgRecs, err := queryAll(ctx, tx, d.SelectChildren[dbo4videostreaming.BackgroundDbo](d.NewBackgroundsRef(ref)))
 	if err != nil {
 		return nil, err
 	}
@@ -74,14 +74,14 @@ func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransactio
 		}
 	}
 	keys := []*record.Key{chRec.Key()}
-	var targets []MediaTarget
+	var targets []mediaRelease
 	for _, r := range destKeys {
 		keys = append(keys, d.NewDestinationKey(ref, r.Key().ID.(string)))
 	}
-	for _, r := range bgKeys {
+	for _, r := range bgRecs {
 		id := r.Key().ID.(string)
 		keys = append(keys, d.NewBackgroundKey(ref, id))
-		targets = append(targets, mediaTarget(ref, id))
+		targets = append(targets, mediaRelease{mediaID: r.Data().(*dbo4videostreaming.BackgroundDbo).MediaID, target: mediaTarget(ref, id)})
 	}
 	if err := tx.DeleteMulti(ctx, keys); err != nil {
 		return nil, unavailable(err)
@@ -91,7 +91,7 @@ func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransactio
 
 // afterChannelDeleted releases media links (as the acting user; a failure
 // is logged and leaves the asset referenced) and purges the audit rows.
-func (f *Facade) afterChannelDeleted(ctx context.Context, userID string, ref d.ChannelRef, targets []MediaTarget) error {
+func (f *Facade) afterChannelDeleted(ctx context.Context, userID string, ref d.ChannelRef, targets []mediaRelease) error {
 	if f.o.Media != nil {
 		for _, target := range targets {
 			f.unlinkMedia(ctx, userID, target)
@@ -165,7 +165,7 @@ func (f *Facade) DeleteUserData(ctx context.Context, userID string) error {
 // member added meanwhile is never deleted with it.
 func (f *Facade) leaveChannel(ctx context.Context, userID string, ref d.ChannelRef) error {
 	var deleted bool
-	var targets []MediaTarget
+	var targets []mediaRelease
 	err := f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		deleted, targets = false, nil
 		now := f.now()
