@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -54,8 +55,9 @@ func (f *Facade) deleteChannel(ctx context.Context, userID string, ref d.Channel
 	return f.afterChannelDeleted(ctx, userID, ref, mediaTargets)
 }
 
-// deleteChannelTx deletes a channel read in tx with its destinations and
-// backgrounds and unlinks its Spaces; it returns the media links to release.
+// deleteChannelTx deletes a channel read in tx with its destinations,
+// backgrounds and handles document (when it still names the channel) and
+// unlinks its Spaces; it returns the media links to release.
 func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransaction, ref d.ChannelRef, chRec record.Record, ch *dbo4videostreaming.ChannelDbo) ([]mediaRelease, error) {
 	destKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewDestinationsRef(ref)))
 	if err != nil {
@@ -64,6 +66,12 @@ func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransactio
 	bgRecs, err := queryAll(ctx, tx, d.SelectChildren[dbo4videostreaming.BackgroundDbo](d.NewBackgroundsRef(ref)))
 	if err != nil {
 		return nil, err
+	}
+	var handleKey *record.Key
+	if ch.Handle != "" { // the channel's handles document, when it still names it
+		if handleKey, err = ownHandleKey(ctx, tx, ref, strings.ToLower(ch.Handle)); err != nil {
+			return nil, err
+		}
 	}
 	if len(ch.SpaceIDs) > 0 {
 		if f.o.SpaceLinks == nil {
@@ -74,6 +82,9 @@ func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransactio
 		}
 	}
 	keys := []*record.Key{chRec.Key()}
+	if handleKey != nil {
+		keys = append(keys, handleKey)
+	}
 	var targets []mediaRelease
 	for _, r := range destKeys {
 		keys = append(keys, d.NewDestinationKey(ref, r.Key().ID.(string)))

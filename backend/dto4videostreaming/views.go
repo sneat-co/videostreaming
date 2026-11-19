@@ -68,3 +68,13 @@ type ChannelSummary struct {
 	Status    string     `json:"status"`
 	Claim     *ClaimView `json:"claim,omitempty"`
 }
+
+// HandleView answers a public handle lookup (no user): the verified channel
+// that currently has the handle.
+type HandleView struct {
+	Platform  string   `json:"platform"`
+	ChannelID string   `json:"channelID"`
+	Handle    string   `json:"handle"` // "@TheCreator", YouTube casing
+	Title     string   `json:"title"`
+	SpaceIDs  []string `json:"spaceIDs"` // the channel's linked Spaces
+}
