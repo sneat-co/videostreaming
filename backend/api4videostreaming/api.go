@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
 	"github.com/sneat-co/videostreaming/backend/facade4videostreaming"
@@ -31,9 +32,10 @@ const maxBody = 16 << 10
 
 // API serves the facade over HTTP.
 type API struct {
-	f      *facade4videostreaming.Facade
-	auth   Authenticate
-	logger *slog.Logger
+	f       *facade4videostreaming.Facade
+	auth    Authenticate
+	logger  *slog.Logger
+	youtube *limiter // claim + verify per user
 }
 
 // New returns the API. logger gets one fixed line per failed request.
@@ -41,7 +43,7 @@ func New(f *facade4videostreaming.Facade, auth Authenticate, logger *slog.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &API{f: f, auth: auth, logger: logger}
+	return &API{f: f, auth: auth, logger: logger, youtube: newLimiter(youtubeBurst, youtubePerMin, time.Now)}
 }
 
 // Route is one registered endpoint.
@@ -89,10 +91,16 @@ func (a *API) RegisterRoutes(handle HandleFunc) {
 			return map[string]any{"presets": a.f.Presets()}, nil
 		}),
 		"claim_channel": post(a, func(ctx context.Context, userID string, req dto4videostreaming.ClaimChannelRequest) (any, error) {
+			if !a.youtube.allow(userID) {
+				return nil, dto4videostreaming.ErrTooManyRequests
+			}
 			claim, err := a.f.ClaimChannel(ctx, userID, req)
 			return map[string]any{"claim": claim}, err
 		}),
 		"verify_channel": post(a, func(ctx context.Context, userID string, req dto4videostreaming.ChannelRequest) (any, error) {
+			if !a.youtube.allow(userID) {
+				return nil, dto4videostreaming.ErrTooManyRequests
+			}
 			ch, err := a.f.VerifyChannel(ctx, userID, req)
 			return map[string]any{"channel": ch}, err
 		}),

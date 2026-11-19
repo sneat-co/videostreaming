@@ -125,8 +125,21 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 	if err != nil {
 		return view, err
 	}
-	if repeat, ok, err := f.repeatClaim(ctx, userID, locator); err != nil || ok {
+	db, err := f.database(ctx)
+	if err != nil {
+		return view, err
+	}
+	if repeat, ok, err := f.repeatClaim(ctx, db, userID, locator); err != nil || ok {
 		return repeat, err
+	}
+	// Refuse at the per-user cap before spending YouTube quota (rechecked in
+	// the transaction).
+	live, err := liveClaimCount(ctx, db, userID, "", f.now())
+	if err != nil {
+		return view, err
+	}
+	if live >= c.MaxClaimsPerUser {
+		return view, dto4videostreaming.ErrLimitReached
 	}
 	yt, err := f.lookup(ctx, locator)
 	if err != nil {
@@ -149,18 +162,9 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 		case ch.IsOwner(userID):
 			return dto4videostreaming.ErrAlreadyVerified
 		}
-		others, err := queryAll(ctx, tx, d.SelectChannelsWhereContains(c.PlatformYouTube, "claimantUserIDs", userID))
+		live, err := liveClaimCount(ctx, tx, userID, ref.ChannelID, now)
 		if err != nil {
 			return err
-		}
-		live := 0
-		for _, o := range others {
-			if o.Key().ID.(string) == ref.ChannelID {
-				continue
-			}
-			if _, err := liveClaim(o.Data().(*dbo4videostreaming.ChannelDbo), userID, now); err == nil {
-				live++
-			}
 		}
 		if _, err := liveClaim(ch, userID, now); err != nil && live >= c.MaxClaimsPerUser {
 			return dto4videostreaming.ErrLimitReached
@@ -189,11 +193,7 @@ func claimView(ref d.ChannelRef, ch *dbo4videostreaming.ChannelDbo, claim dbo4vi
 
 // repeatClaim finds the caller's live claim for a UC… ID or @handle locator
 // without a YouTube call.
-func (f *Facade) repeatClaim(ctx context.Context, userID, locator string) (dto4videostreaming.ClaimView, bool, error) {
-	db, err := f.database(ctx)
-	if err != nil {
-		return dto4videostreaming.ClaimView{}, false, err
-	}
+func (f *Facade) repeatClaim(ctx context.Context, db dal.DB, userID, locator string) (dto4videostreaming.ClaimView, bool, error) {
 	now := f.now()
 	if dto4videostreaming.YouTubeChannelID.MatchString(locator) {
 		ref := youtubeRef(locator)
@@ -260,7 +260,10 @@ func setClaims(ch *dbo4videostreaming.ChannelDbo, claims map[string]dbo4videostr
 // claim shows the same code) or adds a new one. When the channel's
 // MaxPendingClaims slots are full it evicts the oldest claim that was never
 // checked and is at least 5 minutes old; a checked claim is never evicted;
-// with none evictable it answers ErrLimitReached.
+// with none evictable it answers ErrLimitReached. Accepted (review r3 R3):
+// a checked claim holds its slot for its 15-minute TTL, so filling a
+// channel needs 10 accounts each checking every 15 minutes, a targeted and
+// costly attack bounded by MaxClaimsPerUser and the API's per-user limiter.
 func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) (dbo4videostreaming.Claim, error) {
 	claims := liveClaims(ch, now)
 	claim, ok := claims[userID]
@@ -290,9 +293,9 @@ func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now 
 // claim every 10 s, else ErrTooManyRequests). On a pending channel the first
 // verifier becomes its first owner. Invariant: a valid proof always gets the
 // prover in. On a verified channel it adds the caller as a co-owner
-// (owner_added); at the 5-owner cap it first removes the earliest owner who
-// never proved (owner_removed, reason displaced_by_proof); only when all 5
-// proved does it answer ErrLimitReached.
+// (owner_added); at the 5-owner cap it first removes the owner whose proof
+// is oldest, an owner without a proof counting as oldest of all
+// (owner_removed, reason displaced_by_proof).
 func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4videostreaming.ChannelRequest) (dto4videostreaming.ChannelView, error) {
 	var view dto4videostreaming.ChannelView
 	if err := validUser(userID); err != nil {
@@ -361,10 +364,7 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 			added.UserID, added.Reason = userID, c.ReasonProof
 			events = []*dbo4videostreaming.EventDbo{added}
 			if len(ch.OwnerUserIDs) >= c.MaxOwners {
-				displaced := oldestUnproved(ch)
-				if displaced == "" {
-					return dto4videostreaming.ErrLimitReached
-				}
+				displaced := oldestProof(ch)
 				removeOwner(ch, displaced)
 				removed := dbo4videostreaming.NewEvent(c.ActionOwnerRemoved, userID, now)
 				removed.UserID, removed.Reason = displaced, c.ReasonDisplacedByProof
@@ -403,15 +403,16 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 	return f.GetChannel(ctx, userID, req)
 }
 
-// oldestUnproved is the earliest-added owner without a description-code
-// proof, or "" when every owner proved.
-func oldestUnproved(ch *dbo4videostreaming.ChannelDbo) string {
-	for _, id := range ch.OwnerUserIDs {
-		if _, proved := ch.OwnerProofs[id]; !proved {
-			return id
+// oldestProof is the owner whose proof is oldest; an owner without a proof
+// counts as oldest of all, and ties go to the earliest-added owner.
+func oldestProof(ch *dbo4videostreaming.ChannelDbo) string {
+	oldest := ch.OwnerUserIDs[0]
+	for _, id := range ch.OwnerUserIDs[1:] {
+		if ch.OwnerProofs[id].Before(ch.OwnerProofs[oldest]) {
+			oldest = id
 		}
 	}
-	return ""
+	return oldest
 }
 
 // provableClaim is the caller's live claim on a channel they do not own yet.
@@ -582,4 +583,22 @@ func claimStatus(ch *dbo4videostreaming.ChannelDbo) string {
 		return c.StatusCoOwnerPending
 	}
 	return c.VerificationPending
+}
+
+// liveClaimCount counts the user's live claims on channels other than except.
+func liveClaimCount(ctx context.Context, qe dal.QueryExecutor, userID, except string, now time.Time) (int, error) {
+	recs, err := queryAll(ctx, qe, d.SelectChannelsWhereContains(c.PlatformYouTube, "claimantUserIDs", userID))
+	if err != nil {
+		return 0, err
+	}
+	live := 0
+	for _, r := range recs {
+		if r.Key().ID.(string) == except {
+			continue
+		}
+		if _, err := liveClaim(r.Data().(*dbo4videostreaming.ChannelDbo), userID, now); err == nil {
+			live++
+		}
+	}
+	return live, nil
 }

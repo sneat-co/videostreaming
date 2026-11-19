@@ -102,11 +102,12 @@ func TestClaimAndVerify(t *testing.T) {
 }
 
 // A valid proof always gets the prover in: at the cap it displaces the
-// earliest owner who never proved; with 5 proved owners it is refused.
+// owner whose proof is oldest, an owner without a proof first.
 func TestCoOwnerProofCap(t *testing.T) {
 	k := newKit(t)
-	k.verified(chID)
-	k.forceOwners(chID, "fake1", "fake2", "fake3", "fake4") // e.g. a squatter's IDs
+	k.verified(chID)                                        // alice proves first
+	k.forceOwners(chID, "fake1", "fake2", "fake3", "fake4") // e.g. a squatter's IDs, never proved
+	k.now = k.now.Add(time.Minute)
 	if err := k.prove(chID, bob); err != nil {
 		t.Fatal(err)
 	}
@@ -115,13 +116,21 @@ func TestCoOwnerProofCap(t *testing.T) {
 		t.Fatalf("owners %v", v.OwnerUserIDs)
 	}
 	for _, u := range []string{"u3", "u4", "u5"} {
+		k.now = k.now.Add(time.Minute)
 		if err := k.prove(chID, u); err != nil {
 			t.Fatal(err)
 		}
 	}
-	err := k.prove(chID, "u6")
-	isCode(t, err, dto4videostreaming.ErrLimitReached)
-	_, err = k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	// all 5 proved: a 6th proof displaces the oldest prover (alice)
+	k.now = k.now.Add(time.Minute)
+	if err := k.prove(chID, "u6"); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = k.f.GetChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	if len(v.OwnerUserIDs) != 5 || slices.Contains(v.OwnerUserIDs, alice) || !slices.Contains(v.OwnerUserIDs, "u6") {
+		t.Fatalf("owners %v", v.OwnerUserIDs)
+	}
+	_, err := k.f.VerifyChannel(k.ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: chID})
 	isCode(t, err, dto4videostreaming.ErrAlreadyVerified)
 	removed := 0
 	for _, a := range k.events(chID) {
@@ -129,7 +138,7 @@ func TestCoOwnerProofCap(t *testing.T) {
 			removed++
 		}
 	}
-	if removed != 4 {
+	if removed != 5 {
 		t.Fatalf("displaced rows %d", removed)
 	}
 }
@@ -239,8 +248,10 @@ func TestClaimsPerUserCap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	k.yt.err = errBoom // refused before any YouTube call
 	_, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: ids[3]})
 	isCode(t, err, dto4videostreaming.ErrLimitReached)
+	k.yt.err = nil
 	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: "@x" + ids[0][2:]}); err == nil {
 		t.Fatal("unknown handle claimed")
 	}
@@ -496,4 +507,35 @@ func TestVerifyClaimExpiresDuringLookup(t *testing.T) {
 	k.f.o.YouTube = slowYouTube{k: k, code: claim.Code}
 	_, err := k.f.VerifyChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
 	isCode(t, err, dto4videostreaming.ErrClaimExpired)
+}
+
+// racingClaimYouTube makes the same user claim another channel while the
+// first claim waits for YouTube: the transaction's cap check refuses it.
+type racingClaimYouTube struct {
+	k     *kit
+	other string
+}
+
+func (r racingClaimYouTube) LookupChannel(ctx context.Context, id string) (YouTubeChannel, error) {
+	r.k.f.o.YouTube = r.k.yt
+	if _, err := r.k.f.ClaimChannel(ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: r.other}); err != nil {
+		return YouTubeChannel{}, err
+	}
+	return r.k.yt.LookupChannel(ctx, id)
+}
+
+func TestClaimCapRechecksInTransaction(t *testing.T) {
+	k := newKit(t)
+	ids := []string{"UCc0000000000000000000c0", "UCc0000000000000000000c1", "UCc0000000000000000000c2", "UCc0000000000000000000c3"}
+	for _, id := range ids {
+		k.yt.ch[id] = YouTubeChannel{ID: id, Title: id}
+	}
+	for _, id := range ids[:2] {
+		if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k.f.o.YouTube = racingClaimYouTube{k: k, other: ids[2]}
+	_, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: ids[3]})
+	isCode(t, err, dto4videostreaming.ErrLimitReached)
 }
