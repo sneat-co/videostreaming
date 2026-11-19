@@ -1,5 +1,5 @@
 {
-  "name": "@sneat/template-frontend",
+  "name": "@sneat/videostreaming-frontend",
   "version": "0.0.0",
   "license": "MIT",
   "scripts": {},
@@ -33,8 +33,7 @@
     "@sneat/extension-contactus-contract": "0.12.13",
     "@sneat/extension-contactus": "0.14.20",
     "@sneat/extension-contactus-ui": "0.14.20",
-    "@sneat/extension-template": "workspace:*",
-    "@sneat/extension-template-contract": "^0.1.0",
+    "@sneat/extension-videostreaming": "workspace:*",
     "@sneat/grid": "0.27.52",
     "@sneat/logging": "0.27.52",
     "@sneat/random": "0.0.4",

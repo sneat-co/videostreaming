@@ -14,8 +14,8 @@
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
     "paths": {
-      "@sneat/extension-template": [
-        "./libs/extensions/template/runtime/src/index.ts"
+      "@sneat/extension-videostreaming": [
+        "./libs/extensions/videostreaming/runtime/src/index.ts"
       ]
     }
   },
