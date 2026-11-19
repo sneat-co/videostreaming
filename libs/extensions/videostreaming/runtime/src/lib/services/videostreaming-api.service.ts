@@ -22,13 +22,14 @@ const messages: Record<string, string> = {
   forbidden: 'You do not have access to this channel.',
   not_found: 'It is already gone. Refresh to see the latest.',
   channel_not_found: 'We could not find that YouTube channel.',
-  channel_already_verified:
-    'This channel is already connected. Ask one of its owners to add you.',
+  channel_already_verified: 'You already own this channel.',
+  too_many_requests: 'Wait a few seconds, then verify again.',
   claim_not_found: 'Start again: get a new code.',
   claim_expired: 'The code expired. Get a new code and paste it again.',
   code_not_in_description:
     'We did not find the code in the channel description yet. Save the description in YouTube Studio, wait a minute, then verify again.',
-  limit_reached: 'You reached the limit for this channel.',
+  limit_reached:
+    'A limit was reached: 6 stream keys, 5 backgrounds or 5 owners per channel, 20 Spaces per channel, 5 channels per Space.',
   last_owner: 'A channel needs at least one owner.',
   background_invalid:
     'Use a JPEG or PNG of at least 1920x1080 (or 1080x1920), at most 4096 px on the long side and 8 MB.',

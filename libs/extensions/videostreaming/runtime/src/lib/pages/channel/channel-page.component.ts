@@ -7,7 +7,9 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
+import { SneatUserService } from '@sneat/auth-core';
 import {
   AlertController,
   IonBackButton,
@@ -77,7 +79,7 @@ import { DestinationsCardComponent } from './destinations-card.component';
     <ion-content>
       @if ($error(); as error) {
         <ion-card>
-          <ion-item-divider color="danger"
+          <ion-item-divider color="light"
             ><ion-label>Could not load the channel</ion-label></ion-item-divider
           >
           <ion-item lines="none" data-test="error">
@@ -148,7 +150,7 @@ import { DestinationsCardComponent } from './destinations-card.component';
             @for (s of ch.spaces; track s.spaceID) {
               <ion-item data-test="space">
                 <ion-label>
-                  {{ s.spaceID === spaceID ? 'This Space' : s.spaceID }}
+                  {{ spaceTitle(s.spaceID) }}
                   <p>Linked {{ s.linkedAt | date: 'mediumDate' }}</p>
                 </ion-label>
                 <ion-button
@@ -196,6 +198,20 @@ export class ChannelPageComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly alerts = inject(AlertController);
+  private readonly userService = inject(SneatUserService, { optional: true });
+  protected readonly $spaceTitles = signal<Record<string, string>>({});
+
+  constructor() {
+    this.userService?.userState
+      .pipe(takeUntilDestroyed())
+      .subscribe((state) => {
+        const titles: Record<string, string> = {};
+        for (const [id, brief] of Object.entries(state?.record?.spaces ?? {})) {
+          if (brief?.title) titles[id] = brief.title;
+        }
+        this.$spaceTitles.set(titles);
+      });
+  }
 
   protected readonly channelID = routeParam(this.route, 'channelID') ?? '';
   protected readonly spaceID = routeParam(this.route, 'spaceID');
@@ -235,7 +251,25 @@ export class ChannelPageComponent implements OnInit {
     await this.act(() => this.api.linkSpace(this.channelID, spaceID));
   }
 
+  /** A linked Space's title from the signed-in user's Space briefs (no
+   * extra read); Spaces the user is not a member of show their ID. */
+  spaceTitle(spaceID: string): string {
+    const title = this.$spaceTitles()[spaceID];
+    const name = title || spaceID;
+    return spaceID === this.spaceID ? `${name} (this Space)` : name;
+  }
+
   async unlink(spaceID: string): Promise<void> {
+    const alert = await this.alerts.create({
+      header: 'Unlink this Space?',
+      message: `Shows in ${this.spaceTitle(spaceID)} can no longer go live on this channel until it is linked again.`,
+      buttons: [
+        { text: 'Cancel', role: 'cancel' },
+        { text: 'Unlink', role: 'destructive' },
+      ],
+    });
+    await alert.present();
+    if ((await alert.onDidDismiss()).role !== 'destructive') return;
     await this.act(() => this.api.unlinkSpace(this.channelID, spaceID));
   }
 

@@ -130,7 +130,7 @@ import {
             data-test="background"
           >
             <ion-thumbnail slot="start"
-              ><img [src]="bg.landscapeURL" [alt]="bg.title"
+              ><img [src]="bg.thumbURL || bg.landscapeURL" [alt]="bg.title"
             /></ion-thumbnail>
             <ion-label>
               {{ bg.title }}

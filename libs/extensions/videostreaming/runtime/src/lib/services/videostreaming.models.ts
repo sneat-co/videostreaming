@@ -13,6 +13,7 @@ export interface IBackgroundOption {
   readonly title: string;
   readonly landscapeURL: string;
   readonly portraitURL: string;
+  readonly thumbURL?: string;
   readonly preset?: boolean;
 }
 

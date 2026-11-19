@@ -103,7 +103,7 @@ describe('NewChannelPageComponent', () => {
     await page.getCode();
     fixture.detectChanges();
     expect(el.querySelector('[data-test=error]')?.textContent).toContain(
-      'already connected',
+      'already own',
     );
     page.cancel();
     expect(navigateByUrl).toHaveBeenCalledWith('/space/family/sp_1/channels');

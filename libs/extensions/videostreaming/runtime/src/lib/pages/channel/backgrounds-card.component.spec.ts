@@ -27,6 +27,7 @@ const coral: IBackgroundOption = {
   preset: true,
 };
 const wall: IBackgroundOption = {
+  thumbURL: 'https://media.sneat.co/m/m_1/thumbnail',
   id: 'bg_k2Pz00',
   title: 'Wall',
   landscapeURL: 'https://media.sneat.co/m/m_1/stream-landscape',
@@ -87,6 +88,10 @@ describe('BackgroundsCardComponent', () => {
     const rows = el.querySelectorAll('[data-test=background]');
     expect(rows).toHaveLength(3);
     expect(rows[0].textContent).toContain('Your upload');
+    expect(rows[0].querySelector('img')?.getAttribute('src')).toBe(
+      'https://media.sneat.co/m/m_1/thumbnail',
+    );
+    expect(rows[1].querySelector('img')?.getAttribute('src')).toBe('l'); // no thumb: the landscape image
     expect(rows[1].querySelector('[data-test=default]')).toBeTruthy();
     expect(el.textContent).toContain('Add a vertical stream key');
     expect(el.querySelector('[data-test=upload]')).toBeTruthy();

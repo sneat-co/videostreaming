@@ -1,5 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { SneatUserService } from '@sneat/auth-core';
+import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { BACKGROUND_UPLOADER } from '../../services/background-uploader';
 import { VideostreamingApiService } from '../../services/videostreaming-api.service';
@@ -29,6 +31,14 @@ describe('ChannelPageComponent', () => {
         { provide: BACKGROUND_UPLOADER, useValue: { upload: vi.fn() } },
         routeWith({ channelID: chID }),
         fakeAlerts(() => role).provider,
+        {
+          provide: SneatUserService,
+          useValue: {
+            userState: of({
+              record: { spaces: { sp_2: { title: 'Team' }, sp_3: {} } },
+            }),
+          },
+        },
       ],
     });
     return vi
@@ -77,8 +87,12 @@ describe('ChannelPageComponent', () => {
     fixture.detectChanges();
     expect(api.linkSpace).toHaveBeenCalledWith(chID, 'sp_1');
     const rows = el.querySelectorAll('[data-test=space]');
-    expect(rows[0].textContent).toContain('This Space');
-    expect(rows[1].textContent).toContain('sp_2');
+    expect(rows[0].textContent).toContain('sp_1 (this Space)');
+    expect(rows[1].textContent).toContain('Team');
+    role = 'cancel';
+    await page.unlink('sp_2');
+    expect(api.unlinkSpace).not.toHaveBeenCalled();
+    role = 'destructive';
     expect(el.querySelector('[data-test=link]')).toBeNull();
     api.unlinkSpace.mockRejectedValueOnce(httpError('forbidden', 403));
     await page.unlink('sp_2');
