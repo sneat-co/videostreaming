@@ -1,6 +1,7 @@
 package facade4videostreaming
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/dal-go/record"
@@ -152,4 +153,56 @@ func TestStoredDestinationHasNoPlaintext(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoCanary(t, "stored destination", rec.Data(), true)
+}
+
+// The envelope is bound to its channel, destination, purpose and version,
+// and a Replace seals with a new nonce.
+func TestEnvelopeBinding(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	v := k.saveDest(chID, "landscape", canary)
+	read := func() dbo4videostreaming.KeyEnvelope {
+		rec, dest := d.NewDestinationRecord(youtubeRef(chID), v.ID)
+		if err := k.db.Get(k.ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		return dest.KeyEnvelope
+	}
+	first := read()
+	ok := binding(youtubeRef(chID), v.ID, 1)
+	if plain, err := k.sealer.Open(ok, SecretEnvelope(first)); err != nil || string(plain) != canary {
+		t.Fatalf("open %v", err)
+	}
+	otherDest, otherPurpose, otherProvider := ok, ok, ok
+	otherDest.AccountID = youtubeRef(chID).AccountID("zzzzzz")
+	otherPurpose.Purpose = "bookius.google-token"
+	otherProvider.Provider = "twitch"
+	for name, b := range map[string]SecretBinding{"destination": otherDest, "purpose": otherPurpose, "provider": otherProvider} {
+		if _, err := k.sealer.Open(b, SecretEnvelope(first)); err == nil {
+			t.Errorf("%s mismatch opened", name)
+		}
+	}
+	if ok.Purpose != "videostreaming.stream-key" || ok.AccountID != "youtube/"+chID+"/"+v.ID || ok.Provider != "youtube" || ok.KeyVersion != "1" {
+		t.Fatalf("binding %+v", ok)
+	}
+	if _, err := k.f.SaveDestination(k.ctx, alice, dto4videostreaming.SaveDestinationRequest{ChannelID: chID, DestinationID: v.ID, Orientation: "landscape", IngestURL: ingest, Key: canary}); err != nil {
+		t.Fatal(err)
+	}
+	second := read()
+	if bytes.Equal(first.Nonce, second.Nonce) || bytes.Equal(first.Ciphertext, second.Ciphertext) {
+		t.Fatal("replace reused the nonce or the ciphertext")
+	}
+}
+
+// Three ID collisions in a row answer unavailable instead of overwriting.
+func TestDestinationIDCollision(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	k.f.o.Random = func(b []byte) { clear(b) } // the same ID every time
+	k.saveDest(chID, "landscape", canary)
+	_, err := k.f.SaveDestination(k.ctx, alice, dto4videostreaming.SaveDestinationRequest{ChannelID: chID, Orientation: "landscape", IngestURL: ingest, Key: canary})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	if v := k.channel(chID); len(v.Destinations) != 1 || v.Destinations[0].KeyVersion != 1 {
+		t.Fatalf("overwritten %+v", v.Destinations)
+	}
 }

@@ -29,6 +29,7 @@ const (
 	MaxBackgrounds   = 5
 	MaxOwners        = 5
 	MaxLinkedSpaces  = 20
+	MaxSpaceChannels = 5 // channels linked to one Space
 	MaxPendingClaims = 10
 
 	// MaxLandscapeTargets is the simulcast limit at go-live; MaxPortraitTargets the vertical one.
@@ -40,7 +41,7 @@ const (
 const (
 	MaxLabelRunes      = 40
 	MaxTitleRunes      = 40
-	MaxChannelTitle    = 200
+	MaxChannelTitle    = 100 // runes, as YouTube allows
 	MaxHandleBytes     = 100
 	MaxUserIDBytes     = 128
 	MaxSpaceIDBytes    = 128
@@ -69,7 +70,9 @@ const (
 // Durations.
 const (
 	ClaimTTL = 15 * time.Minute
-	AuditTTL = 400 * 24 * time.Hour
+	// VerifyInterval is the least time between two YouTube checks of one claim.
+	VerifyInterval = 10 * time.Second
+	AuditTTL       = 400 * 24 * time.Hour
 )
 
 // SecretPurpose is the SecretBox purpose of a saved stream key. The account
@@ -86,6 +89,7 @@ const (
 
 	VariantLandscape = "stream-landscape" // 1920x1080, cover
 	VariantPortrait  = "stream-portrait"  // 1080x1920, cover
+	VariantThumbnail = "thumbnail"        // 240x240, cover (existing sneat-images variant)
 )
 
 // Space roles that may use a linked channel.

@@ -23,9 +23,10 @@ import (
 // DBProvider returns the host's database for a request.
 type DBProvider func(ctx context.Context) (dal.DB, error)
 
-// Options are the host's ports. Sealer, SpaceRoles, Media and YouTube are
-// required by the features that use them; a missing one answers
-// ErrUnavailable. SpaceLinks is optional.
+// Options are the host's ports. Each is required by the features that use
+// it; a missing one answers ErrUnavailable (cause port_not_bound).
+// SpaceLinks is mandatory for linking, unlinking and deleting a linked
+// channel: the Space-side copy must stay in step.
 type Options struct {
 	Sealer     SecretSealer
 	SpaceRoles SpaceRoles
@@ -34,6 +35,9 @@ type Options struct {
 	YouTube    YouTube
 	// CodePrefix starts a verification code; default "askstage-".
 	CodePrefix string
+	// PresetBaseURL serves the built-in backgrounds; default
+	// https://askstage.tv/assets/stream-backgrounds/.
+	PresetBaseURL string
 	// Logger gets fixed-code warnings only; default slog.Default().
 	Logger *slog.Logger
 	// Now and Random are test seams; defaults time.Now and crypto/rand.
@@ -52,6 +56,9 @@ func New(db DBProvider, o Options) *Facade {
 	if o.CodePrefix == "" {
 		o.CodePrefix = c.DefaultCodePrefix
 	}
+	if o.PresetBaseURL == "" {
+		o.PresetBaseURL = c.PresetBaseURL
+	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
@@ -65,13 +72,19 @@ func New(db DBProvider, o Options) *Facade {
 }
 
 var (
-	errNoSealer  = errors.New("videostreaming: no SecretSealer bound")
-	errNoRoles   = errors.New("videostreaming: no SpaceRoles bound")
-	errNoMedia   = errors.New("videostreaming: no MediaLibrary bound")
-	errNoYouTube = errors.New("videostreaming: no YouTube bound")
+	errNoSealer    = errors.New("videostreaming: no SecretSealer bound")
+	errNoRoles     = errors.New("videostreaming: no SpaceRoles bound")
+	errNoMedia     = errors.New("videostreaming: no MediaLibrary bound")
+	errNoYouTube   = errors.New("videostreaming: no YouTube bound")
+	errNoLinks     = errors.New("videostreaming: no SpaceChannelLinks bound")
+	errIDCollision = errors.New("videostreaming: three ID collisions in a row")
 )
 
-func unavailable(err error) error { return errors.Join(dto4videostreaming.ErrUnavailable, err) }
+func unavailable(err error) error {
+	return dto4videostreaming.Unavailable(dto4videostreaming.CauseStore, err)
+}
+
+func unavailableBy(cause string, err error) error { return dto4videostreaming.Unavailable(cause, err) }
 
 func (f *Facade) now() time.Time { return f.o.Now().UTC() }
 
@@ -153,11 +166,11 @@ func touch(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) {
 // isSpaceManager answers whether userID is owner or admin of spaceID.
 func (f *Facade) isSpaceManager(ctx context.Context, userID, spaceID string, ownerOnly bool) (bool, error) {
 	if f.o.SpaceRoles == nil {
-		return false, unavailable(errNoRoles)
+		return false, unavailableBy(dto4videostreaming.CauseNotBound, errNoRoles)
 	}
 	roles, err := f.o.SpaceRoles.SpaceRoles(ctx, userID, spaceID)
 	if err != nil {
-		return false, unavailable(err)
+		return false, unavailableBy(dto4videostreaming.CauseSpaceRoles, err)
 	}
 	if slices.Contains(roles, c.SpaceRoleOwner) {
 		return true, nil
@@ -179,4 +192,19 @@ func queryAll(ctx context.Context, qe dal.QueryExecutor, q dal.Query) ([]record.
 		return nil, unavailable(err)
 	}
 	return records, nil
+}
+
+// freshID returns a new ID whose record does not exist yet (3 tries).
+func freshID(ctx context.Context, s dal.ReadSession, gen func() string, key func(id string) *record.Key) (string, error) {
+	for range 3 {
+		id := gen()
+		exists, err := s.Exists(ctx, key(id))
+		if err != nil {
+			return "", unavailable(err)
+		}
+		if !exists {
+			return id, nil
+		}
+	}
+	return "", unavailable(errIDCollision)
 }

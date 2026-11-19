@@ -81,19 +81,21 @@ func (f *Facade) SaveDestination(ctx context.Context, userID string, req dto4vid
 		return view, err
 	}
 	if f.o.Sealer == nil {
-		return view, unavailable(errNoSealer)
+		return view, unavailableBy(dto4videostreaming.CauseNotBound, errNoSealer)
 	}
 	ref := youtubeRef(req.ChannelID)
 	replace := req.DestinationID != ""
-	destID := req.DestinationID
-	if !replace {
-		destID = f.newDestinationID()
-	}
 	err := f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		now := f.now()
 		chRec, ch, err := ownedChannel(ctx, tx, userID, ref)
 		if err != nil {
 			return err
+		}
+		destID := req.DestinationID
+		if !replace {
+			if destID, err = freshID(ctx, tx, f.newDestinationID, func(id string) *record.Key { return d.NewDestinationKey(ref, id) }); err != nil {
+				return err
+			}
 		}
 		destRec, dest := d.NewDestinationRecord(ref, destID)
 		action := c.ActionKeySaved
@@ -123,7 +125,7 @@ func (f *Facade) SaveDestination(ctx context.Context, userID string, req dto4vid
 		envelope, err := f.o.Sealer.Seal(binding(ref, destID, dest.KeyVersion), plaintext)
 		clear(plaintext)
 		if err != nil {
-			return unavailable(err)
+			return unavailableBy(dto4videostreaming.CauseSealer, err)
 		}
 		dest.KeyEnvelope = dbo4videostreaming.KeyEnvelope(envelope)
 		dest.Platform = platformOf(req.IngestURL)

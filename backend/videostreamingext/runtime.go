@@ -7,6 +7,7 @@
 //		videostreamingext.WithSecretSealer(sealerAdapter{box}),
 //		videostreamingext.WithSpaceRoles(roles),
 //		videostreamingext.WithMediaLibrary(media),
+//		videostreamingext.WithSpaceChannelLinks(askstageLinks), // mandatory
 //		videostreamingext.WithYouTubeAPIKey(os.Getenv("VIDEOSTREAMING_YOUTUBE_API_KEY")),
 //	)
 //	extension.NewExtension(const4videostreaming.ExtensionID, extension.RegisterRoutes(rt.RegisterRoutes))
@@ -49,7 +50,9 @@ func WithYouTube(y facade4videostreaming.YouTube) Option {
 }
 
 // WithYouTubeAPIKey binds the in-module API-key adapter; an empty key binds
-// nothing (claim and verify answer unavailable).
+// nothing (claim and verify answer unavailable). Use a key of its own (for
+// example VIDEOSTREAMING_YOUTUBE_API_KEY), not askstage showpurchase's, so
+// the two quotas and restrictions stay separate.
 func WithYouTubeAPIKey(key string) Option {
 	return func(o *facade4videostreaming.Options) {
 		if key != "" {
@@ -61,6 +64,12 @@ func WithYouTubeAPIKey(key string) Option {
 // WithCodePrefix sets the verification code prefix (default "askstage-").
 func WithCodePrefix(prefix string) Option {
 	return func(o *facade4videostreaming.Options) { o.CodePrefix = prefix }
+}
+
+// WithPresetBaseURL serves the built-in backgrounds from another base
+// (default https://askstage.tv/assets/stream-backgrounds/).
+func WithPresetBaseURL(base string) Option {
+	return func(o *facade4videostreaming.Options) { o.PresetBaseURL = base }
 }
 
 // WithLogger sets the logger for fixed-code warnings.

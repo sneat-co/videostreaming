@@ -72,7 +72,10 @@ func TestLinkSpaceRefusals(t *testing.T) {
 	k.links.err = errBoom
 	isCode(t, k.f.LinkSpace(k.ctx, alice, link(chID, space1)), dto4videostreaming.ErrUnavailable)
 	k.links.err = nil
-	k.f.o.SpaceLinks = nil // optional port
+	k.f.o.SpaceLinks = nil // mandatory port
+	isCode(t, k.f.LinkSpace(k.ctx, alice, link(chID, space1)), dto4videostreaming.ErrUnavailable)
+	isCode(t, k.f.UnlinkSpace(k.ctx, alice, link(chID, space1)), dto4videostreaming.ErrUnavailable)
+	k.f.o.SpaceLinks = k.links
 	for i := 0; i < 20; i++ {
 		s := fmt.Sprintf("sp_%02d", i)
 		k.roles.m[alice+"|"+s] = []string{"owner"}
@@ -169,4 +172,26 @@ func TestSpaceDataCleanup(t *testing.T) {
 		k.linked(chID, space1)
 		return func() error { return k.f.UnlinkDeletedSpace(k.ctx, space1, alice) }
 	})
+}
+
+func TestSpaceChannelCap(t *testing.T) {
+	k := newKit(t)
+	ids := []string{"UCa0000000000000000000a0", "UCa0000000000000000000a1", "UCa0000000000000000000a2", "UCa0000000000000000000a3", "UCa0000000000000000000a4", "UCa0000000000000000000a5"}
+	for _, id := range ids {
+		k.yt.ch[id] = YouTubeChannel{ID: id, Title: id}
+		k.verified(id)
+	}
+	for _, id := range ids[:5] {
+		k.linked(id, space1)
+	}
+	isCode(t, k.f.LinkSpace(k.ctx, alice, link(ids[5], space1)), dto4videostreaming.ErrLimitReached)
+	k.linked(ids[5], space2) // another Space is fine
+}
+
+func TestDeleteLinkedChannelNeedsLinks(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	k.linked(chID, space1)
+	k.f.o.SpaceLinks = nil
+	isCode(t, k.f.DeleteChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID}), dto4videostreaming.ErrUnavailable)
 }

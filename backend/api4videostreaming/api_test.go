@@ -58,6 +58,15 @@ func (y *yt) LookupChannel(_ context.Context, id string) (f4.YouTubeChannel, err
 	return f4.YouTubeChannel{ID: chID, Title: "Alex Live", Handle: "@alexlive", Description: y.description}, nil
 }
 
+type links struct{}
+
+func (links) LinkChannel(context.Context, dal.ReadwriteTransaction, string, f4.ChannelLink) error {
+	return nil
+}
+func (links) UnlinkChannel(context.Context, dal.ReadwriteTransaction, []string, f4.ChannelLink) error {
+	return nil
+}
+
 type lib struct{}
 
 func (lib) Asset(context.Context, string) (f4.MediaAsset, error) {
@@ -82,7 +91,7 @@ func newServer(t *testing.T) *server {
 	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
 	y := &yt{}
 	f := f4.New(func(context.Context) (dal.DB, error) { return db, nil }, f4.Options{
-		Sealer: sealer{}, SpaceRoles: roles{}, Media: lib{}, YouTube: y, Logger: logger,
+		Sealer: sealer{}, SpaceRoles: roles{}, SpaceLinks: links{}, Media: lib{}, YouTube: y, Logger: logger,
 	})
 	s := &server{t: t, mux: http.NewServeMux(), logs: logs, yt: y, facade: f}
 	auth := func(r *http.Request) (string, error) {
@@ -164,6 +173,10 @@ func TestJourneyAndCanary(t *testing.T) {
 	if code != 400 {
 		t.Fatalf("unknown field: %d", code)
 	}
+	code, _ = s.call("POST", "claim_channel", "u_alice", `{"channel":"@a"} {"channel":"@b"}`)
+	if code != 400 {
+		t.Fatalf("two JSON values: %d", code)
+	}
 	s.ok("POST", "delete_channel", `{"channelID":"`+chID+`"}`)
 	all := strings.Join(s.bodies, "\n") + s.logs.String()
 	if strings.Contains(all, canary) {
@@ -204,7 +217,8 @@ func TestUnavailableLogsWarnAndEncodeFailure(t *testing.T) {
 	})
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("GET", RoutePrefix+"my_channels", nil))
-	if w.Code != 503 || !strings.Contains(w.Body.String(), `"unavailable"`) || strings.Contains(w.Body.String()+logs.String(), "secret detail") || !strings.Contains(logs.String(), "WARN") {
+	if w.Code != 503 || !strings.Contains(w.Body.String(), `"unavailable"`) || strings.Contains(w.Body.String()+logs.String(), "secret detail") || !strings.Contains(logs.String(), "WARN") ||
+		!strings.Contains(logs.String(), `"cause":"store"`) {
 		t.Fatalf("%d %s %s", w.Code, w.Body.String(), logs.String())
 	}
 	marshal = func(any) ([]byte, error) { return nil, errors.New("x") }

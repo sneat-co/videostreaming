@@ -19,7 +19,8 @@ func TestPresets(t *testing.T) {
 	}
 	p, ok := PresetByID("coral-calm")
 	if !ok || p.LandscapeURL != "https://askstage.tv/assets/stream-backgrounds/coral-calm-landscape.png" ||
-		p.PortraitURL != "https://askstage.tv/assets/stream-backgrounds/coral-calm-portrait.png" {
+		p.PortraitURL != "https://askstage.tv/assets/stream-backgrounds/coral-calm-portrait.png" ||
+		p.ThumbURL != "https://askstage.tv/assets/stream-backgrounds/coral-calm-thumb.webp" {
 		t.Fatalf("PresetByID %+v %v", p, ok)
 	}
 	if _, ok := PresetByID("nope"); ok {

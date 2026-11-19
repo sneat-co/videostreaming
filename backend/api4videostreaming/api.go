@@ -155,8 +155,8 @@ func post[Req any](a *API, fn func(ctx context.Context, userID string, req Req) 
 		var req Req
 		dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			a.fail(w, r, dto4videostreaming.ErrBadRequest) // the decoder's message may quote the body
+		if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF {
+			a.fail(w, r, dto4videostreaming.ErrBadRequest) // one JSON value only; the decoder's message may quote the body
 			return
 		}
 		res, err := fn(r.Context(), userID, req)
@@ -180,7 +180,11 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if code.Status >= 500 {
 		level = slog.LevelWarn
 	}
-	a.logger.Log(r.Context(), level, "videostreaming: request failed", "route", r.URL.Path, "code", code.Code)
+	attrs := []any{"route", r.URL.Path, "code", code.Code}
+	if cause := dto4videostreaming.CauseOf(err); cause != "" {
+		attrs = append(attrs, "cause", cause) // a classified cause, never the error text
+	}
+	a.logger.Log(r.Context(), level, "videostreaming: request failed", attrs...)
 	writeJSON(w, code.Status, map[string]string{"error": code.Code})
 }
 

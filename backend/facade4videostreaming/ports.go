@@ -45,8 +45,9 @@ type SpaceRoles interface {
 
 // SpaceChannelLinks writes the Space-side copy of a link (askstage's
 // spaces/{spaceID}/ext/askstage `channels` list), in the SAME transaction as
-// the channel's own link. It is optional: without it only the channel record
-// holds the link, which ListSpaceChannels reads by its spaceIDs index.
+// the channel's own link. It is mandatory (orchestrator ruling r1): link,
+// unlink and deleting a linked channel answer ErrUnavailable without it.
+// ListSpaceChannels and Space cleanup read the channel's own spaceIDs index.
 //
 // The facade calls it once per transaction, after every one of its own reads
 // and before its first write, so an implementation may read and then write
@@ -114,7 +115,8 @@ type YouTubeChannel struct {
 // YouTube looks up a public channel by ID or @handle. The module ships an
 // API-key adapter (youtube4videostreaming.Client).
 type YouTube interface {
-	// LookupChannel takes "UC…" or "@handle"; ErrYouTubeChannelNotFound when none.
+	// LookupChannel takes "UC…", "@handle" or "user:name" (legacy username);
+	// ErrYouTubeChannelNotFound when none.
 	LookupChannel(ctx context.Context, idOrHandle string) (YouTubeChannel, error)
 }
 

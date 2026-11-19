@@ -65,10 +65,12 @@ func (d *DestinationDbo) Validate() error {
 // BackgroundDbo is …/channels/{channelID}/backgrounds/{backgroundID}: a
 // reference to a shared media asset, never bytes.
 type BackgroundDbo struct {
-	Title           string                    `json:"title" firestore:"title"`
-	MediaID         string                    `json:"mediaID" firestore:"mediaID"`
-	Width           int                       `json:"width" firestore:"width"`
-	Height          int                       `json:"height" firestore:"height"`
+	Title   string `json:"title" firestore:"title"`
+	MediaID string `json:"mediaID" firestore:"mediaID"`
+	Width   int    `json:"width" firestore:"width"`
+	Height  int    `json:"height" firestore:"height"`
+	// Focus is reserved for a future focal-crop variant (approved field, not
+	// used by the cover-cropped stream-landscape / stream-portrait variants).
 	Focus           *dto4videostreaming.Focus `json:"focus,omitempty" firestore:"focus,omitempty"`
 	CreatedAt       time.Time                 `json:"createdAt" firestore:"createdAt"`
 	CreatedByUserID string                    `json:"createdByUserID" firestore:"createdByUserID"`

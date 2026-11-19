@@ -14,39 +14,46 @@ type Preset struct {
 	Title        string
 	LandscapeURL string // 1920x1080
 	PortraitURL  string // 1080x1920
+	ThumbURL     string // 320x180 WebP, for pickers
 }
 
-func preset(id, title string) Preset {
-	return Preset{
-		ID:           id,
-		Title:        title,
-		LandscapeURL: PresetBaseURL + id + "-landscape.png",
-		PortraitURL:  PresetBaseURL + id + "-portrait.png",
+var presets = [][2]string{
+	{DefaultPresetID, "Sunrise soft"},
+	{"peach-haze", "Peach haze"},
+	{"dawn-linen", "Dawn linen"},
+	{"apricot-glow", "Apricot glow"},
+	{"sand-dune", "Sand dune"},
+	{"morning-mist", "Morning mist"},
+	{"honey-light", "Honey light"},
+	{"coral-calm", "Coral calm"},
+}
+
+// PresetsAt returns the 8 built-in backgrounds, default first, served under
+// base ("" = PresetBaseURL): {base}{id}-landscape.png, -portrait.png and
+// -thumb.webp.
+func PresetsAt(base string) []Preset {
+	if base == "" {
+		base = PresetBaseURL
 	}
-}
-
-var presets = []Preset{
-	preset(DefaultPresetID, "Sunrise soft"),
-	preset("peach-haze", "Peach haze"),
-	preset("dawn-linen", "Dawn linen"),
-	preset("apricot-glow", "Apricot glow"),
-	preset("sand-dune", "Sand dune"),
-	preset("morning-mist", "Morning mist"),
-	preset("honey-light", "Honey light"),
-	preset("coral-calm", "Coral calm"),
-}
-
-// Presets returns a copy of the 8 built-in backgrounds, default first.
-func Presets() []Preset {
-	return append([]Preset(nil), presets...)
-}
-
-// PresetByID finds a built-in background.
-func PresetByID(id string) (Preset, bool) {
+	out := make([]Preset, 0, len(presets))
 	for _, p := range presets {
+		out = append(out, Preset{ID: p[0], Title: p[1], LandscapeURL: base + p[0] + "-landscape.png", PortraitURL: base + p[0] + "-portrait.png", ThumbURL: base + p[0] + "-thumb.webp"})
+	}
+	return out
+}
+
+// Presets returns the built-in backgrounds at PresetBaseURL.
+func Presets() []Preset { return PresetsAt("") }
+
+// PresetByIDAt finds a built-in background served under base.
+func PresetByIDAt(base, id string) (Preset, bool) {
+	for _, p := range PresetsAt(base) {
 		if p.ID == id {
 			return p, true
 		}
 	}
 	return Preset{}, false
 }
+
+// PresetByID finds a built-in background at PresetBaseURL.
+func PresetByID(id string) (Preset, bool) { return PresetByIDAt("", id) }

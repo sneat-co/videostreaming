@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -54,7 +55,8 @@ func (s *sealer) Seal(b SecretBinding, plaintext []byte) (SecretEnvelope, error)
 	if s.failSeal {
 		return SecretEnvelope{}, errBoom
 	}
-	nonce := []byte("123456789012")
+	nonce := make([]byte, 12)
+	_, _ = rand.Read(nonce)
 	return SecretEnvelope{Format: 1, RootVersion: "1", Nonce: nonce, Ciphertext: s.aead().Seal(nil, nonce, plaintext, aad(b))}, nil
 }
 
@@ -169,6 +171,13 @@ func (f *faultDB) Get(ctx context.Context, r record.Record) error {
 	return f.DB.Get(ctx, r)
 }
 
+func (f *faultDB) Exists(ctx context.Context, k *record.Key) (bool, error) {
+	if err := f.hit("exists"); err != nil {
+		return false, err
+	}
+	return f.DB.Exists(ctx, k)
+}
+
 func (f *faultDB) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
 	if err := f.hit("query"); err != nil {
 		return nil, err
@@ -195,6 +204,13 @@ func (t *faultTx) Get(ctx context.Context, r record.Record) error {
 		return err
 	}
 	return t.ReadwriteTransaction.Get(ctx, r)
+}
+
+func (t *faultTx) Exists(ctx context.Context, k *record.Key) (bool, error) {
+	if err := t.f.hit("exists"); err != nil {
+		return false, err
+	}
+	return t.ReadwriteTransaction.Exists(ctx, k)
 }
 
 func (t *faultTx) GetMulti(ctx context.Context, rs []record.Record) error {
@@ -288,8 +304,6 @@ func (k *kit) fail(op string, n int) {
 	k.db.op, k.db.n, k.db.calls, k.db.failed = op, n, 0, false
 }
 
-func (k *kit) noFault() { k.fail("", 0) }
-
 // setDescription puts text into a channel's public description.
 func (k *kit) setDescription(id, text string) {
 	c := k.yt.ch[id]
@@ -374,7 +388,7 @@ func sweep(t *testing.T, op string, scenario func(k *kit) func() error) {
 // sweepAll sweeps every operation.
 func sweepAll(t *testing.T, scenario func(k *kit) func() error) {
 	t.Helper()
-	for _, op := range []string{"get", "getmulti", "set", "insert", "delete", "deletemulti", "query", "tx"} {
+	for _, op := range []string{"get", "exists", "getmulti", "set", "insert", "delete", "deletemulti", "query", "tx"} {
 		sweep(t, op, scenario)
 	}
 }

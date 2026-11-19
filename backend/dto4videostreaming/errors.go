@@ -32,6 +32,7 @@ var (
 	ErrLastOwner           = &Error{Code: "last_owner", Status: 409}
 	ErrBackgroundInvalid   = &Error{Code: "background_invalid", Status: 422}
 	ErrStreamKeyUnreadable = &Error{Code: "stream_key_unreadable", Status: 409}
+	ErrTooManyRequests     = &Error{Code: "too_many_requests", Status: 429}
 	ErrYouTubeUnavailable  = &Error{Code: "youtube_unavailable", Status: 503}
 	ErrUnavailable         = &Error{Code: "unavailable", Status: 503}
 )
@@ -49,4 +50,45 @@ func CodeOf(err error) *Error {
 		return e
 	}
 	return ErrUnavailable
+}
+
+// Causes classify an unavailable answer for the server log (never shown to a
+// client, never the error text).
+const (
+	CauseStore      = "store"
+	CauseSealer     = "sealer"
+	CauseYouTube    = "youtube"
+	CauseMedia      = "media"
+	CauseSpaceRoles = "space_roles"
+	CauseSpaceLinks = "space_links"
+	CauseNotBound   = "port_not_bound"
+)
+
+// unavailableError is a 5xx failure with its classified cause.
+type unavailableError struct {
+	code  *Error
+	cause string
+	err   error
+}
+
+func (e *unavailableError) Error() string   { return e.code.Code + " (" + e.cause + ")" }
+func (e *unavailableError) Unwrap() []error { return []error{e.code, e.err} }
+
+// Unavailable wraps a dependency failure as ErrUnavailable with a cause.
+func Unavailable(cause string, err error) error {
+	return &unavailableError{code: ErrUnavailable, cause: cause, err: err}
+}
+
+// YouTubeUnavailable wraps a YouTube failure as ErrYouTubeUnavailable.
+func YouTubeUnavailable(err error) error {
+	return &unavailableError{code: ErrYouTubeUnavailable, cause: CauseYouTube, err: err}
+}
+
+// CauseOf returns the classified cause of a failure, or "" when none.
+func CauseOf(err error) string {
+	var u *unavailableError
+	if errors.As(err, &u) {
+		return u.cause
+	}
+	return ""
 }

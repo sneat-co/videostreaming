@@ -257,12 +257,16 @@ func (r BackgroundRequest) Validate() error {
 	return ValidateBackgroundID(r.BackgroundID)
 }
 
-// SetDefaultsRequest changes the channel's default background and/or the
-// "vertical by default" toggle; a nil field is left unchanged.
+// SetDefaultsRequest changes the channel's default background, the
+// "vertical by default" toggle and/or the default destinations; a nil field
+// is left unchanged. An empty PortraitDestinationID clears it (and turns
+// vertical off).
 type SetDefaultsRequest struct {
-	ChannelID         string            `json:"channelID"`
-	Background        *BackgroundChoice `json:"background,omitempty"`
-	VerticalByDefault *bool             `json:"verticalByDefault,omitempty"`
+	ChannelID               string            `json:"channelID"`
+	Background              *BackgroundChoice `json:"background,omitempty"`
+	VerticalByDefault       *bool             `json:"verticalByDefault,omitempty"`
+	LandscapeDestinationIDs *[]string         `json:"landscapeDestinationIDs,omitempty"`
+	PortraitDestinationID   *string           `json:"portraitDestinationID,omitempty"`
 }
 
 // Validate checks the channel and that something changes.
@@ -270,8 +274,28 @@ func (r SetDefaultsRequest) Validate() error {
 	if err := ValidateChannelID(r.ChannelID); err != nil {
 		return err
 	}
-	if r.Background == nil && r.VerticalByDefault == nil {
+	if r.Background == nil && r.VerticalByDefault == nil && r.LandscapeDestinationIDs == nil && r.PortraitDestinationID == nil {
 		return Invalid("nothing to change")
+	}
+	if ids := r.LandscapeDestinationIDs; ids != nil {
+		if len(*ids) > const4videostreaming.MaxLandscapeTargets {
+			return Invalid("at most 2 landscape defaults")
+		}
+		for i, id := range *ids {
+			if err := ValidateDestinationID(id); err != nil {
+				return err
+			}
+			for _, prev := range (*ids)[:i] {
+				if prev == id {
+					return Invalid("duplicate destination")
+				}
+			}
+		}
+	}
+	if p := r.PortraitDestinationID; p != nil && *p != "" {
+		if err := ValidateDestinationID(*p); err != nil {
+			return err
+		}
 	}
 	if r.Background != nil {
 		if r.Background.IsEmpty() {

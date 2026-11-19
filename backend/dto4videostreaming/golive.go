@@ -36,6 +36,7 @@ type BackgroundOption struct {
 	Title        string `json:"title"`
 	LandscapeURL string `json:"landscapeURL"`
 	PortraitURL  string `json:"portraitURL"`
+	ThumbURL     string `json:"thumbURL,omitempty"` // a small picker image
 	Preset       bool   `json:"preset,omitempty"`
 }
 
@@ -53,8 +54,8 @@ type StreamChannel struct {
 }
 
 // ChannelGoLive asks for the decrypted destinations and background URLs of
-// one show going live. Empty DestinationIDs means the channel defaults
-// (landscape, plus portrait when the channel streams vertical by default).
+// one show going live. DestinationIDs names 1 to 3 destinations (1-2
+// landscape, at most 1 portrait); empty is a bad request.
 type ChannelGoLive struct {
 	UserID         string
 	SpaceID        string
@@ -74,6 +75,7 @@ type StreamBackgroundURLs struct {
 // ResolvedChannelStream is the go-live answer. It holds decrypted keys: keep
 // it in memory, hand it to the driver and drop it.
 type ResolvedChannelStream struct {
+	Handle     string // the channel's @handle, for the stream mark
 	Landscape  []StreamTarget
 	Portrait   *StreamTarget
 	Background StreamBackgroundURLs

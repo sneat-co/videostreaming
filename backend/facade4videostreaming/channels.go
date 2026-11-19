@@ -16,8 +16,13 @@ import (
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
 )
 
+// UserLocatorPrefix marks a legacy YouTube username locator ("user:name"),
+// looked up with channels.list forUsername.
+const UserLocatorPrefix = "user:"
+
 // ParseChannelLocator turns "UC…", "@handle" or a youtube.com channel URL
-// (/channel/UC… or /@handle) into the UC… ID or @handle to look up.
+// (/channel/UC…, /@handle, legacy /c/name read as @name, legacy /user/name)
+// into the UC… ID, @handle or "user:name" to look up.
 func ParseChannelLocator(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if dto4videostreaming.YouTubeChannelID.MatchString(s) {
@@ -44,8 +49,15 @@ func ParseChannelLocator(raw string) (string, error) {
 		return parts[1], nil
 	case strings.HasPrefix(parts[0], "@"):
 		return validHandle(parts[0])
+	case len(parts) >= 2 && parts[0] == "c": // legacy custom URL: usually the handle
+		return validHandle("@" + parts[1])
+	case len(parts) >= 2 && parts[0] == "user": // legacy username
+		if _, err := validHandle("@" + parts[1]); err != nil {
+			return "", err
+		}
+		return UserLocatorPrefix + parts[1], nil
 	}
-	return "", dto4videostreaming.Invalid("channel: /channel/UC… or /@handle")
+	return "", dto4videostreaming.Invalid("channel: /channel/UC…, /@handle, /c/… or /user/…")
 }
 
 func validHandle(h string) (string, error) {
@@ -58,17 +70,17 @@ func validHandle(h string) (string, error) {
 // lookup asks YouTube for a channel and checks the answer.
 func (f *Facade) lookup(ctx context.Context, idOrHandle string) (YouTubeChannel, error) {
 	if f.o.YouTube == nil {
-		return YouTubeChannel{}, unavailable(errNoYouTube)
+		return YouTubeChannel{}, unavailableBy(dto4videostreaming.CauseNotBound, errNoYouTube)
 	}
 	ch, err := f.o.YouTube.LookupChannel(ctx, idOrHandle)
 	if errors.Is(err, ErrYouTubeChannelNotFound) {
 		return ch, dto4videostreaming.ErrChannelNotFound
 	}
 	if err != nil {
-		return ch, errors.Join(dto4videostreaming.ErrYouTubeUnavailable, err)
+		return ch, dto4videostreaming.YouTubeUnavailable(err)
 	}
 	if !dto4videostreaming.YouTubeChannelID.MatchString(ch.ID) || strings.HasPrefix(idOrHandle, "UC") && ch.ID != idOrHandle {
-		return ch, dto4videostreaming.ErrYouTubeUnavailable
+		return ch, dto4videostreaming.YouTubeUnavailable(errors.New("youtube answered another channel"))
 	}
 	return ch, nil
 }
@@ -97,8 +109,10 @@ func truncateRunes(s string, n int) string {
 
 // ClaimChannel starts (or repeats) the caller's description-code claim on a
 // channel. A pending claim never blocks anyone: each user has their own code
-// and the first to verify wins. A verified channel refuses new claims
-// (ErrAlreadyVerified): its owners add others.
+// and the first to verify wins. On a VERIFIED channel a claim is a co-owner
+// proof: verifying it adds the caller as an owner (VerifyChannel). An owner
+// gets ErrAlreadyVerified. A repeat claim with a live code answers that code
+// without asking YouTube (quota).
 func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videostreaming.ClaimChannelRequest) (dto4videostreaming.ClaimView, error) {
 	var view dto4videostreaming.ClaimView
 	if err := validUser(userID); err != nil {
@@ -110,6 +124,9 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 	locator, err := ParseChannelLocator(req.Channel)
 	if err != nil {
 		return view, err
+	}
+	if repeat, ok, err := f.repeatClaim(ctx, userID, locator); err != nil || ok {
+		return repeat, err
 	}
 	yt, err := f.lookup(ctx, locator)
 	if err != nil {
@@ -129,47 +146,89 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 			}
 		case err != nil:
 			return err
-		case ch.IsVerified():
+		case ch.IsOwner(userID):
 			return dto4videostreaming.ErrAlreadyVerified
 		}
-		claim := f.addClaim(ch, userID, now)
+		claim, err := f.addClaim(ch, userID, now)
+		if err != nil {
+			return err
+		}
 		refreshSnippet(ch, yt)
 		touch(ch, userID, now)
 		ch.SyncIndexes()
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
 		}
-		view = dto4videostreaming.ClaimView{Platform: ref.Platform, ChannelID: ref.ChannelID, Title: ch.Title, Handle: ch.Handle, Code: claim.Code, ExpiresAt: claim.ExpiresAt}
+		view = claimView(ref, ch, claim)
 		return nil
 	})
 	return view, err
 }
 
-// addClaim drops expired claims, keeps the caller's live code (a repeat
-// claim shows the same code) or adds a new one, evicting the oldest claim
-// when full, and sets the record's TTL to the newest expiry.
-func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) dbo4videostreaming.Claim {
+func claimView(ref d.ChannelRef, ch *dbo4videostreaming.ChannelDbo, claim dbo4videostreaming.Claim) dto4videostreaming.ClaimView {
+	return dto4videostreaming.ClaimView{Platform: ref.Platform, ChannelID: ref.ChannelID, Title: ch.Title, Handle: ch.Handle, Code: claim.Code, ExpiresAt: claim.ExpiresAt}
+}
+
+// repeatClaim finds the caller's live claim for a UC… ID or @handle locator
+// without a YouTube call.
+func (f *Facade) repeatClaim(ctx context.Context, userID, locator string) (dto4videostreaming.ClaimView, bool, error) {
+	db, err := f.database(ctx)
+	if err != nil {
+		return dto4videostreaming.ClaimView{}, false, err
+	}
+	now := f.now()
+	if dto4videostreaming.YouTubeChannelID.MatchString(locator) {
+		ref := youtubeRef(locator)
+		_, ch, err := getChannel(ctx, db, ref)
+		if errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
+			return dto4videostreaming.ClaimView{}, false, nil
+		}
+		if err != nil {
+			return dto4videostreaming.ClaimView{}, false, err
+		}
+		if claim, err := liveClaim(ch, userID, now); err == nil {
+			return claimView(ref, ch, claim), true, nil
+		}
+		return dto4videostreaming.ClaimView{}, false, nil
+	}
+	if !strings.HasPrefix(locator, "@") {
+		return dto4videostreaming.ClaimView{}, false, nil
+	}
+	recs, err := queryAll(ctx, db, d.SelectChannelsWhereContains(c.PlatformYouTube, "claimantUserIDs", userID))
+	if err != nil {
+		return dto4videostreaming.ClaimView{}, false, err
+	}
+	for _, rec := range recs {
+		ch := rec.Data().(*dbo4videostreaming.ChannelDbo)
+		if claim, err := liveClaim(ch, userID, now); err == nil && strings.EqualFold(ch.Handle, locator) {
+			return claimView(youtubeRef(rec.Key().ID.(string)), ch, claim), true, nil
+		}
+	}
+	return dto4videostreaming.ClaimView{}, false, nil
+}
+
+// liveClaims are the unexpired claims of a channel.
+func liveClaims(ch *dbo4videostreaming.ChannelDbo, now time.Time) map[string]dbo4videostreaming.Claim {
 	claims := map[string]dbo4videostreaming.Claim{}
 	for uid, cl := range ch.Verification.Claims {
 		if cl.ExpiresAt.After(now) {
 			claims[uid] = cl
 		}
 	}
-	claim, ok := claims[userID]
-	if !ok {
-		for len(claims) >= c.MaxPendingClaims {
-			oldest := ""
-			for uid, cl := range claims {
-				if oldest == "" || cl.ExpiresAt.Before(claims[oldest].ExpiresAt) {
-					oldest = uid
-				}
-			}
-			delete(claims, oldest)
-		}
-		claim = dbo4videostreaming.Claim{Code: f.newCode(), ExpiresAt: now.Add(c.ClaimTTL)}
-		claims[userID] = claim
-	}
+	return claims
+}
+
+// setClaims stores the claims and, on a pending channel, sets the record's
+// TTL to the newest expiry (a verified channel never expires).
+func setClaims(ch *dbo4videostreaming.ChannelDbo, claims map[string]dbo4videostreaming.Claim) {
 	ch.Verification.Claims = claims
+	if len(claims) == 0 {
+		ch.Verification.Claims = nil
+	}
+	if ch.IsVerified() {
+		ch.ExpiresAt = nil
+		return
+	}
 	var latest time.Time
 	for _, cl := range claims {
 		if cl.ExpiresAt.After(latest) {
@@ -177,12 +236,31 @@ func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now 
 		}
 	}
 	ch.ExpiresAt = &latest
-	return claim
+}
+
+// addClaim drops expired claims and keeps the caller's live code (a repeat
+// claim shows the same code) or adds a new one. Live claims are never
+// evicted: with MaxPendingClaims live ones it answers ErrLimitReached.
+func (f *Facade) addClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) (dbo4videostreaming.Claim, error) {
+	claims := liveClaims(ch, now)
+	claim, ok := claims[userID]
+	if !ok {
+		if len(claims) >= c.MaxPendingClaims {
+			return claim, dto4videostreaming.ErrLimitReached
+		}
+		claim = dbo4videostreaming.Claim{Code: f.newCode(), ExpiresAt: now.Add(c.ClaimTTL)}
+		claims[userID] = claim
+	}
+	setClaims(ch, claims)
+	return claim, nil
 }
 
 // VerifyChannel checks that the caller's code is in the channel's public
-// description (YouTube channels.list, 1 quota unit) and, if so, makes the
-// caller its first owner. The first verifier wins.
+// description (YouTube channels.list, 1 quota unit; at most one check per
+// claim every 10 s, else ErrTooManyRequests). On a pending channel the first
+// verifier becomes its first owner. On a verified channel a valid proof adds
+// the caller as a co-owner (at most 5, else ErrLimitReached, with an
+// owner_added row); existing owners are never removed.
 func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4videostreaming.ChannelRequest) (dto4videostreaming.ChannelView, error) {
 	var view dto4videostreaming.ChannelView
 	if err := validUser(userID); err != nil {
@@ -196,11 +274,30 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 	if err != nil {
 		return view, err
 	}
-	_, ch, err := getChannel(ctx, db, ref)
-	if err != nil {
-		return view, err
-	}
-	claim, err := liveClaim(ch, userID, f.now())
+	var claim dbo4videostreaming.Claim
+	err = db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		now := f.now()
+		rec, ch, err := getChannel(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if claim, err = provableClaim(ch, userID, now); err != nil {
+			return err
+		}
+		if claim.LastCheckedAt != nil && now.Sub(*claim.LastCheckedAt) < c.VerifyInterval {
+			return dto4videostreaming.ErrTooManyRequests
+		}
+		claims := liveClaims(ch, now)
+		checked := claim
+		checked.LastCheckedAt = &now
+		claims[userID] = checked
+		setClaims(ch, claims)
+		ch.SyncIndexes()
+		if err := tx.Set(ctx, rec); err != nil {
+			return unavailable(err)
+		}
+		return nil
+	})
 	if err != nil {
 		return view, err
 	}
@@ -217,26 +314,37 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 		if err != nil {
 			return err
 		}
-		current, err := liveClaim(ch, userID, now)
+		current, err := provableClaim(ch, userID, now)
 		if err != nil {
 			return err
 		}
 		if current.Code != claim.Code {
 			return dto4videostreaming.ErrClaimExpired
 		}
-		ch.Verification = dbo4videostreaming.Verification{
-			Status: c.VerificationVerified, Method: c.VerifyByDescriptionCode,
-			VerifiedAt: &now, VerifiedByUserID: userID,
+		claims := liveClaims(ch, now)
+		delete(claims, userID)
+		ev := dbo4videostreaming.NewEvent(c.ActionVerified, userID, now)
+		if ch.IsVerified() {
+			if len(ch.OwnerUserIDs) >= c.MaxOwners {
+				return dto4videostreaming.ErrLimitReached
+			}
+			ch.OwnerUserIDs = append(slices.Clone(ch.OwnerUserIDs), userID)
+			ev = dbo4videostreaming.NewEvent(c.ActionOwnerAdded, userID, now)
+			ev.UserID = userID
+		} else {
+			ch.Verification.Status = c.VerificationVerified
+			ch.Verification.VerifiedAt, ch.Verification.VerifiedByUserID = &now, userID
+			ch.OwnerUserIDs = []string{userID}
+			ch.CreatedAt, ch.CreatedByUserID = now, userID
 		}
-		ch.ExpiresAt = nil
-		ch.OwnerUserIDs = []string{userID}
+		setClaims(ch, claims)
 		refreshSnippet(ch, yt)
 		touch(ch, userID, now)
 		ch.SyncIndexes()
 		if err := tx.Set(ctx, rec); err != nil {
 			return unavailable(err)
 		}
-		return f.insertEvent(ctx, tx, ref, dbo4videostreaming.NewEvent(c.ActionVerified, userID, now))
+		return f.insertEvent(ctx, tx, ref, ev)
 	})
 	if err != nil {
 		return view, err
@@ -244,11 +352,16 @@ func (f *Facade) VerifyChannel(ctx context.Context, userID string, req dto4video
 	return f.GetChannel(ctx, userID, req)
 }
 
-// liveClaim is the caller's unexpired claim on a pending channel.
-func liveClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) (dbo4videostreaming.Claim, error) {
-	if ch.IsVerified() {
+// provableClaim is the caller's live claim on a channel they do not own yet.
+func provableClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) (dbo4videostreaming.Claim, error) {
+	if ch.IsOwner(userID) {
 		return dbo4videostreaming.Claim{}, dto4videostreaming.ErrAlreadyVerified
 	}
+	return liveClaim(ch, userID, now)
+}
+
+// liveClaim is the caller's unexpired claim.
+func liveClaim(ch *dbo4videostreaming.ChannelDbo, userID string, now time.Time) (dbo4videostreaming.Claim, error) {
 	claim, ok := ch.Verification.Claims[userID]
 	if !ok {
 		return claim, dto4videostreaming.ErrClaimNotFound
@@ -287,7 +400,7 @@ func (f *Facade) GetChannel(ctx context.Context, userID string, req dto4videostr
 		Status: ch.Verification.Status, VerifiedAt: ch.Verification.VerifiedAt,
 		OwnerUserIDs: ch.OwnerUserIDs, Spaces: []dto4videostreaming.LinkedSpace{},
 		Destinations: make([]dto4videostreaming.DestinationView, 0, len(dests)),
-		Backgrounds:  f.backgroundOptions(ref, bgs), Presets: presetOptions(),
+		Backgrounds:  f.backgroundOptions(ref, bgs), Presets: f.presetOptions(),
 		Default: ch.DefaultBackground, VerticalByDefault: ch.VerticalByDefault,
 		DefaultDestinations: ch.DefaultDestinationIDs,
 	}
@@ -331,7 +444,7 @@ func (f *Facade) ListMyChannels(ctx context.Context, userID string) ([]dto4video
 	pending := []dto4videostreaming.ChannelSummary{}
 	for _, rec := range claimed {
 		ch := rec.Data().(*dbo4videostreaming.ChannelDbo)
-		claim, err := liveClaim(ch, userID, now)
+		claim, err := provableClaim(ch, userID, now)
 		if err != nil {
 			continue
 		}

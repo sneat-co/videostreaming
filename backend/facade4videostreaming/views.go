@@ -75,6 +75,7 @@ func (f *Facade) backgroundOption(id string, bg *dbo4videostreaming.BackgroundDb
 	if f.o.Media != nil {
 		opt.LandscapeURL = f.o.Media.VariantURL(bg.MediaID, c.VariantLandscape)
 		opt.PortraitURL = f.o.Media.VariantURL(bg.MediaID, c.VariantPortrait)
+		opt.ThumbURL = f.o.Media.VariantURL(bg.MediaID, c.VariantThumbnail)
 	}
 	return opt
 }
@@ -88,11 +89,11 @@ func (f *Facade) backgroundOptions(_ d.ChannelRef, bgs []background) []dto4video
 }
 
 func presetOption(p c.Preset) dto4videostreaming.BackgroundOption {
-	return dto4videostreaming.BackgroundOption{ID: p.ID, Title: p.Title, LandscapeURL: p.LandscapeURL, PortraitURL: p.PortraitURL, Preset: true}
+	return dto4videostreaming.BackgroundOption{ID: p.ID, Title: p.Title, LandscapeURL: p.LandscapeURL, PortraitURL: p.PortraitURL, ThumbURL: p.ThumbURL, Preset: true}
 }
 
-func presetOptions() []dto4videostreaming.BackgroundOption {
-	presets := c.Presets()
+func (f *Facade) presetOptions() []dto4videostreaming.BackgroundOption {
+	presets := c.PresetsAt(f.o.PresetBaseURL)
 	out := make([]dto4videostreaming.BackgroundOption, 0, len(presets))
 	for _, p := range presets {
 		out = append(out, presetOption(p))
@@ -101,4 +102,4 @@ func presetOptions() []dto4videostreaming.BackgroundOption {
 }
 
 // Presets lists the 8 built-in backgrounds.
-func (f *Facade) Presets() []dto4videostreaming.BackgroundOption { return presetOptions() }
+func (f *Facade) Presets() []dto4videostreaming.BackgroundOption { return f.presetOptions() }

@@ -36,17 +36,20 @@ var _ facade4videostreaming.YouTube = Client{}
 
 var errUnavailable = errors.New("youtube: lookup failed")
 
-// LookupChannel takes "UC…" or "@handle".
+// LookupChannel takes "UC…", "@handle" or "user:name".
 func (c Client) LookupChannel(ctx context.Context, idOrHandle string) (facade4videostreaming.YouTubeChannel, error) {
 	var empty facade4videostreaming.YouTubeChannel
 	if c.APIKey == "" {
 		return empty, errors.New("youtube: no API key")
 	}
-	filter := "forHandle"
-	if dto4videostreaming.YouTubeChannelID.MatchString(idOrHandle) {
+	filter, value := "forHandle", idOrHandle
+	switch {
+	case dto4videostreaming.YouTubeChannelID.MatchString(idOrHandle):
 		filter = "id"
-	} else if !strings.HasPrefix(idOrHandle, "@") || len(idOrHandle) < 2 {
-		return empty, errors.New("youtube: an ID or an @handle")
+	case strings.HasPrefix(idOrHandle, facade4videostreaming.UserLocatorPrefix) && len(idOrHandle) > len(facade4videostreaming.UserLocatorPrefix):
+		filter, value = "forUsername", strings.TrimPrefix(idOrHandle, facade4videostreaming.UserLocatorPrefix)
+	case !strings.HasPrefix(idOrHandle, "@") || len(idOrHandle) < 2:
+		return empty, errors.New("youtube: an ID, an @handle or user:name")
 	}
 	endpoint, timeout, transport := c.Endpoint, c.Timeout, c.Transport
 	if endpoint == "" {
@@ -65,7 +68,7 @@ func (c Client) LookupChannel(ctx context.Context, idOrHandle string) (facade4vi
 	u.RawQuery = url.Values{
 		"part":   {"snippet"},
 		"fields": {"items(id,snippet(title,description,customUrl))"},
-		filter:   {idOrHandle},
+		filter:   {value},
 		"key":    {c.APIKey},
 	}.Encode()
 	ctx, cancel := context.WithTimeout(ctx, timeout)

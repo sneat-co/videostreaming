@@ -51,6 +51,9 @@ func TestLookupChannel(t *testing.T) {
 	if !strings.Contains(seen, "forHandle=%40alexlive") {
 		t.Fatalf("query %s", seen)
 	}
+	if _, err := c.LookupChannel(context.Background(), "user:alexlive"); err != nil || !strings.Contains(seen, "forUsername=alexlive") {
+		t.Fatalf("query %s %v", seen, err)
+	}
 }
 
 func TestLookupChannelDefaultsAndErrors(t *testing.T) {
@@ -58,7 +61,7 @@ func TestLookupChannelDefaultsAndErrors(t *testing.T) {
 	if _, err := (Client{}).LookupChannel(ctx, id); err == nil {
 		t.Fatal("no key accepted")
 	}
-	for _, bad := range []string{"alexlive", "@", "UCshort"} {
+	for _, bad := range []string{"alexlive", "@", "UCshort", "user:"} {
 		if _, err := (Client{APIKey: "k"}).LookupChannel(ctx, bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

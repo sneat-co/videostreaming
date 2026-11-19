@@ -17,7 +17,8 @@ func TestBackgrounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(bg.ID, "bg_") || bg.Title != "Studio wall" || bg.LandscapeURL != "https://media.sneat.co/m/"+mediaOK+"/stream-landscape" {
+	if !strings.HasPrefix(bg.ID, "bg_") || bg.Title != "Studio wall" || bg.LandscapeURL != "https://media.sneat.co/m/"+mediaOK+"/stream-landscape" ||
+		bg.ThumbURL != "https://media.sneat.co/m/"+mediaOK+"/thumbnail" {
 		t.Fatalf("bg %+v", bg)
 	}
 	want := "root|videostreaming.channelBackground|youtube/" + chID + "/" + bg.ID + "|background|videostreaming-youtube/" + chID + "/" + bg.ID
@@ -183,4 +184,60 @@ func TestBackgroundFaults(t *testing.T) {
 			return k.f.DeleteBackground(k.ctx, alice, dto4videostreaming.BackgroundRequest{ChannelID: chID, BackgroundID: bg.ID})
 		}
 	})
+}
+
+func TestSetDefaultDestinations(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	l1 := k.saveDest(chID, "landscape", canary)
+	l2 := k.saveDest(chID, "landscape", canary)
+	p := k.saveDest(chID, "portrait", canary)
+	set := func(r dto4videostreaming.SetDefaultsRequest) error {
+		r.ChannelID = chID
+		return k.f.SetDefaults(k.ctx, alice, r)
+	}
+	both := []string{l2.ID, l1.ID}
+	if err := set(dto4videostreaming.SetDefaultsRequest{LandscapeDestinationIDs: &both, PortraitDestinationID: &p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	v := k.channel(chID)
+	if len(v.DefaultDestinations.Landscape) != 2 || v.DefaultDestinations.Landscape[0] != l2.ID || v.DefaultDestinations.Portrait != p.ID {
+		t.Fatalf("%+v", v.DefaultDestinations)
+	}
+	on := true
+	if err := set(dto4videostreaming.SetDefaultsRequest{VerticalByDefault: &on}); err != nil {
+		t.Fatal(err)
+	}
+	none, empty := []string{}, ""
+	if err := set(dto4videostreaming.SetDefaultsRequest{LandscapeDestinationIDs: &none, PortraitDestinationID: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	if v = k.channel(chID); len(v.DefaultDestinations.Landscape) != 0 || v.DefaultDestinations.Portrait != "" || v.VerticalByDefault {
+		t.Fatalf("cleared %+v %v", v.DefaultDestinations, v.VerticalByDefault)
+	}
+	wrong := []string{p.ID}
+	isCode(t, set(dto4videostreaming.SetDefaultsRequest{LandscapeDestinationIDs: &wrong}), dto4videostreaming.ErrBadRequest)
+	missing := "zzzzzz"
+	isCode(t, set(dto4videostreaming.SetDefaultsRequest{PortraitDestinationID: &missing}), dto4videostreaming.ErrNotFound)
+	sweepAll(t, func(k *kit) func() error {
+		k.verified(chID)
+		d := k.saveDest(chID, "portrait", canary)
+		return func() error {
+			return k.f.SetDefaults(k.ctx, alice, dto4videostreaming.SetDefaultsRequest{ChannelID: chID, PortraitDestinationID: &d.ID})
+		}
+	})
+}
+
+func TestBackgroundIDCollisionAndLogs(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	k.f.o.Random = func(b []byte) { clear(b) }
+	if _, err := k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	if len(k.media.linkedTo) != 1 {
+		t.Fatal("linked before an ID was found")
+	}
 }

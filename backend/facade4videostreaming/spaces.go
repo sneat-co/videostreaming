@@ -18,10 +18,11 @@ func channelLink(ref d.ChannelRef, ch *dbo4videostreaming.ChannelDbo) ChannelLin
 	return ChannelLink{Platform: ref.Platform, ChannelID: ref.ChannelID, Handle: ch.Handle}
 }
 
-// LinkSpace lets a Space stream to the channel (at most 20 Spaces). The
+// LinkSpace lets a Space stream to the channel (at most 20 Spaces per
+// channel, at most 5 channels per Space, else ErrLimitReached). The
 // caller must own the channel AND be owner or admin of the Space. One
 // transaction writes channel.spaces[spaceID], the Space-side copy (through
-// SpaceChannelLinks when bound) and a space_linked row.
+// the mandatory SpaceChannelLinks port) and a space_linked row.
 func (f *Facade) LinkSpace(ctx context.Context, userID string, req dto4videostreaming.SpaceLinkRequest) error {
 	if err := validUser(userID); err != nil {
 		return err
@@ -29,12 +30,11 @@ func (f *Facade) LinkSpace(ctx context.Context, userID string, req dto4videostre
 	if err := req.Validate(); err != nil {
 		return err
 	}
-	manager, err := f.isSpaceManager(ctx, userID, req.SpaceID, false)
-	if err != nil {
-		return err
+	if f.o.SpaceLinks == nil {
+		return unavailableBy(dto4videostreaming.CauseNotBound, errNoLinks)
 	}
-	if !manager {
-		return dto4videostreaming.ErrForbidden
+	if err := f.requireSpaceManager(ctx, userID, req.SpaceID); err != nil {
+		return err
 	}
 	ref := youtubeRef(req.ChannelID)
 	return f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
@@ -49,10 +49,15 @@ func (f *Facade) LinkSpace(ctx context.Context, userID string, req dto4videostre
 		if len(ch.Spaces) >= c.MaxLinkedSpaces {
 			return dto4videostreaming.ErrLimitReached
 		}
-		if f.o.SpaceLinks != nil {
-			if err := f.o.SpaceLinks.LinkChannel(ctx, tx, req.SpaceID, channelLink(ref, ch)); err != nil {
-				return unavailable(err)
-			}
+		others, err := queryAll(ctx, tx, d.SelectChannelsWhereContains(c.PlatformYouTube, "spaceIDs", req.SpaceID))
+		if err != nil {
+			return err
+		}
+		if len(others) >= c.MaxSpaceChannels {
+			return dto4videostreaming.ErrLimitReached
+		}
+		if err := f.o.SpaceLinks.LinkChannel(ctx, tx, req.SpaceID, channelLink(ref, ch)); err != nil {
+			return unavailableBy(dto4videostreaming.CauseSpaceLinks, err)
 		}
 		spaces := map[string]dbo4videostreaming.SpaceLink{req.SpaceID: {LinkedAt: now, LinkedByUserID: userID}}
 		for id, link := range ch.Spaces {
@@ -80,6 +85,9 @@ func (f *Facade) UnlinkSpace(ctx context.Context, userID string, req dto4videost
 	if err := req.Validate(); err != nil {
 		return err
 	}
+	if f.o.SpaceLinks == nil {
+		return unavailableBy(dto4videostreaming.CauseNotBound, errNoLinks)
+	}
 	spaceOwner, rolesErr := f.isSpaceManager(ctx, userID, req.SpaceID, true)
 	ref := youtubeRef(req.ChannelID)
 	return f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
@@ -97,10 +105,8 @@ func (f *Facade) UnlinkSpace(ctx context.Context, userID string, req dto4videost
 		if _, linked := ch.Spaces[req.SpaceID]; !linked {
 			return nil
 		}
-		if f.o.SpaceLinks != nil {
-			if err := f.o.SpaceLinks.UnlinkChannel(ctx, tx, []string{req.SpaceID}, channelLink(ref, ch)); err != nil {
-				return unavailable(err)
-			}
+		if err := f.o.SpaceLinks.UnlinkChannel(ctx, tx, []string{req.SpaceID}, channelLink(ref, ch)); err != nil {
+			return unavailableBy(dto4videostreaming.CauseSpaceLinks, err)
 		}
 		return f.writeUnlink(ctx, tx, ref, rec, ch, req.SpaceID, userID, now)
 	})
@@ -161,7 +167,7 @@ func (f *Facade) ListSpaceChannels(ctx context.Context, userID, spaceID string) 
 		sc := dto4videostreaming.StreamChannel{
 			Platform: ref.Platform, ChannelID: ref.ChannelID, Title: ch.Title, Handle: ch.Handle,
 			VerticalByDefault: ch.VerticalByDefault, Destinations: make([]dto4videostreaming.SavedDestination, 0, len(dests)),
-			Backgrounds: f.backgroundOptions(ref, bgs), Presets: presetOptions(), Default: ch.DefaultBackground,
+			Backgrounds: f.backgroundOptions(ref, bgs), Presets: f.presetOptions(), Default: ch.DefaultBackground,
 		}
 		for _, dest := range dests {
 			sc.Destinations = append(sc.Destinations, savedDestination(dest.id, dest.dbo))
@@ -230,6 +236,10 @@ func (f *Facade) PrepareSpaceDataCleanup(ctx context.Context, tx dal.ReadwriteTr
 
 // UnlinkDeletedSpace runs PrepareSpaceDataCleanup and DeleteSpaceData in a
 // transaction of its own, for a host that cleans up after the Space is gone.
+// It must NOT be used inside a contract4spaceus participant: bind the
+// participant to PrepareSpaceDataCleanup (in its Prepare, reads only) and the
+// returned SpaceDataCleanup.DeleteSpaceData (writes only), which run inside the
+// Space-deletion transaction.
 func (f *Facade) UnlinkDeletedSpace(ctx context.Context, spaceID, actorUserID string) error {
 	return f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		cleanup, err := f.PrepareSpaceDataCleanup(ctx, tx, spaceID, actorUserID)

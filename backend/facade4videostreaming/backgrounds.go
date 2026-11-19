@@ -3,6 +3,7 @@ package facade4videostreaming
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/dal-go/dalgo/dal"
@@ -41,9 +42,13 @@ func checkAsset(userID string, asset MediaAsset) error {
 }
 
 // AddBackground adds a finished media upload as one of the channel's custom
-// backgrounds (at most 5). It adds the durable media link first (idempotent
-// by request ID), then writes the background and its row in one
-// transaction; if that transaction fails the link is removed again.
+// backgrounds (at most 5). Crash safety, by choice: the durable media link is
+// added FIRST (idempotent by its request ID, unique per new background ID),
+// then the background and its row are written in one transaction; if that
+// transaction fails the link is removed again. A crash between the two
+// leaves at worst one extra durable link on an asset (storage kept, nothing
+// broken); the other order could leave a background whose media the orphan
+// sweep purges, i.e. a broken image at go-live.
 func (f *Facade) AddBackground(ctx context.Context, userID string, req dto4videostreaming.AddBackgroundRequest) (dto4videostreaming.BackgroundOption, error) {
 	var opt dto4videostreaming.BackgroundOption
 	if err := validUser(userID); err != nil {
@@ -53,7 +58,7 @@ func (f *Facade) AddBackground(ctx context.Context, userID string, req dto4video
 		return opt, err
 	}
 	if f.o.Media == nil {
-		return opt, unavailable(errNoMedia)
+		return opt, unavailableBy(dto4videostreaming.CauseNotBound, errNoMedia)
 	}
 	ref := youtubeRef(req.ChannelID)
 	db, err := f.database(ctx)
@@ -68,15 +73,18 @@ func (f *Facade) AddBackground(ctx context.Context, userID string, req dto4video
 		return opt, errors.Join(dto4videostreaming.ErrBackgroundInvalid, err)
 	}
 	if err != nil {
-		return opt, unavailable(err)
+		return opt, unavailableBy(dto4videostreaming.CauseMedia, err)
 	}
 	if err := checkAsset(userID, asset); err != nil {
 		return opt, err
 	}
-	bgID := f.newBackgroundID()
+	bgID, err := freshID(ctx, db, f.newBackgroundID, func(id string) *record.Key { return d.NewBackgroundKey(ref, id) })
+	if err != nil {
+		return opt, err
+	}
 	target := mediaTarget(ref, bgID)
 	if err := f.o.Media.Link(ctx, userID, "videostreaming-"+target.ID, req.MediaID, target, c.MediaRole); err != nil {
-		return opt, unavailable(err)
+		return opt, unavailableBy(dto4videostreaming.CauseMedia, err)
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -137,7 +145,7 @@ func (f *Facade) DeleteBackground(ctx context.Context, userID string, req dto4vi
 		return err
 	}
 	if f.o.Media == nil {
-		return unavailable(errNoMedia)
+		return unavailableBy(dto4videostreaming.CauseNotBound, errNoMedia)
 	}
 	ref := youtubeRef(req.ChannelID)
 	var found bool
@@ -176,8 +184,8 @@ func (f *Facade) DeleteBackground(ctx context.Context, userID string, req dto4vi
 	return err
 }
 
-// SetDefaults changes the channel's default background and/or "vertical by
-// default" (which needs a portrait destination).
+// SetDefaults changes the channel's default background, default
+// destinations and/or "vertical by default" (which needs a portrait default).
 func (f *Facade) SetDefaults(ctx context.Context, userID string, req dto4videostreaming.SetDefaultsRequest) error {
 	if err := validUser(userID); err != nil {
 		return err
@@ -210,6 +218,9 @@ func (f *Facade) SetDefaults(ctx context.Context, userID string, req dto4videost
 			}
 			ch.DefaultBackground = *b
 		}
+		if err := setDefaultDestinations(ctx, tx, ref, ch, req); err != nil {
+			return err
+		}
 		if v := req.VerticalByDefault; v != nil {
 			if *v && ch.DefaultDestinationIDs.Portrait == "" {
 				return dto4videostreaming.Invalid("add a vertical destination first")
@@ -222,4 +233,44 @@ func (f *Facade) SetDefaults(ctx context.Context, userID string, req dto4videost
 		}
 		return f.insertEvent(ctx, tx, ref, ev)
 	})
+}
+
+// setDefaultDestinations checks each named destination exists with the
+// right orientation and sets the defaults; clearing the portrait default
+// turns vertical off.
+func setDefaultDestinations(ctx context.Context, tx dal.ReadTransaction, ref d.ChannelRef, ch *dbo4videostreaming.ChannelDbo, req dto4videostreaming.SetDefaultsRequest) error {
+	want := map[string]string{} // id -> orientation
+	if req.LandscapeDestinationIDs != nil {
+		for _, id := range *req.LandscapeDestinationIDs {
+			want[id] = c.OrientationLandscape
+		}
+	}
+	if p := req.PortraitDestinationID; p != nil && *p != "" {
+		want[*p] = c.OrientationPortrait
+	}
+	for id, orientation := range want {
+		rec, dest := d.NewDestinationRecord(ref, id)
+		if err := tx.Get(ctx, rec); err != nil {
+			if record.IsNotFound(err) {
+				return dto4videostreaming.ErrNotFound
+			}
+			return unavailable(err)
+		}
+		if dest.Orientation != orientation {
+			return dto4videostreaming.Invalid("destination orientation")
+		}
+	}
+	if req.LandscapeDestinationIDs != nil {
+		ch.DefaultDestinationIDs.Landscape = slices.Clone(*req.LandscapeDestinationIDs)
+		if len(ch.DefaultDestinationIDs.Landscape) == 0 {
+			ch.DefaultDestinationIDs.Landscape = nil
+		}
+	}
+	if p := req.PortraitDestinationID; p != nil {
+		ch.DefaultDestinationIDs.Portrait = *p
+		if *p == "" {
+			ch.VerticalByDefault = false
+		}
+	}
+	return nil
 }

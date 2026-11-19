@@ -30,10 +30,10 @@ func (roles) SpaceRoles(context.Context, string, string) ([]string, error) { ret
 
 func TestOptionsAndRoutes(t *testing.T) {
 	var o facade4videostreaming.Options
-	for _, opt := range []Option{WithSecretSealer(sealer{}), WithSpaceRoles(roles{}), WithSpaceChannelLinks(links{}), WithMediaLibrary(media{}), WithYouTube(tube{}), WithCodePrefix("x-"), WithLogger(slog.Default())} {
+	for _, opt := range []Option{WithSecretSealer(sealer{}), WithSpaceRoles(roles{}), WithSpaceChannelLinks(links{}), WithMediaLibrary(media{}), WithYouTube(tube{}), WithCodePrefix("x-"), WithPresetBaseURL("https://cdn/"), WithLogger(slog.Default())} {
 		opt(&o)
 	}
-	if o.Sealer == nil || o.SpaceRoles == nil || o.SpaceLinks == nil || o.Media == nil || o.YouTube == nil || o.CodePrefix != "x-" || o.Logger == nil {
+	if o.Sealer == nil || o.SpaceRoles == nil || o.SpaceLinks == nil || o.Media == nil || o.YouTube == nil || o.CodePrefix != "x-" || o.PresetBaseURL != "https://cdn/" || o.Logger == nil {
 		t.Fatalf("%+v", o)
 	}
 	o = facade4videostreaming.Options{}

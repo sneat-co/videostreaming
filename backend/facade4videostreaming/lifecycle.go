@@ -38,7 +38,6 @@ func (f *Facade) DeleteChannel(ctx context.Context, userID string, req dto4video
 func (f *Facade) deleteChannel(ctx context.Context, userID string, ref d.ChannelRef, checkOwner bool) error {
 	var mediaTargets []MediaTarget
 	err := f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		mediaTargets = nil
 		chRec, ch, err := getChannel(ctx, tx, ref)
 		if err != nil {
 			return err
@@ -46,38 +45,55 @@ func (f *Facade) deleteChannel(ctx context.Context, userID string, ref d.Channel
 		if checkOwner && !ch.IsOwner(userID) {
 			return dto4videostreaming.ErrForbidden
 		}
-		destKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewDestinationsRef(ref)))
-		if err != nil {
-			return err
-		}
-		bgKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewBackgroundsRef(ref)))
-		if err != nil {
-			return err
-		}
-		if f.o.SpaceLinks != nil && len(ch.SpaceIDs) > 0 {
-			if err := f.o.SpaceLinks.UnlinkChannel(ctx, tx, slices.Clone(ch.SpaceIDs), channelLink(ref, ch)); err != nil {
-				return unavailable(err)
-			}
-		}
-		keys := []*record.Key{chRec.Key()}
-		for _, r := range destKeys {
-			keys = append(keys, d.NewDestinationKey(ref, r.Key().ID.(string)))
-		}
-		for _, r := range bgKeys {
-			id := r.Key().ID.(string)
-			keys = append(keys, d.NewBackgroundKey(ref, id))
-			mediaTargets = append(mediaTargets, mediaTarget(ref, id))
-		}
-		if err := tx.DeleteMulti(ctx, keys); err != nil {
-			return unavailable(err)
-		}
-		return nil
+		mediaTargets, err = f.deleteChannelTx(ctx, tx, ref, chRec, ch)
+		return err
 	})
 	if err != nil {
 		return err
 	}
+	return f.afterChannelDeleted(ctx, userID, ref, mediaTargets)
+}
+
+// deleteChannelTx deletes a channel read in tx with its destinations and
+// backgrounds and unlinks its Spaces; it returns the media links to release.
+func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransaction, ref d.ChannelRef, chRec record.Record, ch *dbo4videostreaming.ChannelDbo) ([]MediaTarget, error) {
+	destKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewDestinationsRef(ref)))
+	if err != nil {
+		return nil, err
+	}
+	bgKeys, err := queryAll(ctx, tx, d.SelectKeys(d.NewBackgroundsRef(ref)))
+	if err != nil {
+		return nil, err
+	}
+	if len(ch.SpaceIDs) > 0 {
+		if f.o.SpaceLinks == nil {
+			return nil, unavailableBy(dto4videostreaming.CauseNotBound, errNoLinks)
+		}
+		if err := f.o.SpaceLinks.UnlinkChannel(ctx, tx, slices.Clone(ch.SpaceIDs), channelLink(ref, ch)); err != nil {
+			return nil, unavailableBy(dto4videostreaming.CauseSpaceLinks, err)
+		}
+	}
+	keys := []*record.Key{chRec.Key()}
+	var targets []MediaTarget
+	for _, r := range destKeys {
+		keys = append(keys, d.NewDestinationKey(ref, r.Key().ID.(string)))
+	}
+	for _, r := range bgKeys {
+		id := r.Key().ID.(string)
+		keys = append(keys, d.NewBackgroundKey(ref, id))
+		targets = append(targets, mediaTarget(ref, id))
+	}
+	if err := tx.DeleteMulti(ctx, keys); err != nil {
+		return nil, unavailable(err)
+	}
+	return targets, nil
+}
+
+// afterChannelDeleted releases media links (as the acting user; a failure
+// is logged and leaves the asset referenced) and purges the audit rows.
+func (f *Facade) afterChannelDeleted(ctx context.Context, userID string, ref d.ChannelRef, targets []MediaTarget) error {
 	if f.o.Media != nil {
-		for _, target := range mediaTargets {
+		for _, target := range targets {
 			f.unlinkMedia(ctx, userID, target)
 		}
 	}
@@ -143,11 +159,15 @@ func (f *Facade) DeleteUserData(ctx context.Context, userID string) error {
 	return nil
 }
 
-// leaveChannel removes userID's ownership and claim from one channel.
+// leaveChannel removes userID's ownership and claim from one channel in one
+// transaction; when they are its only member (sole owner, or only claimant
+// of a pending channel) the same transaction deletes the channel, so a
+// member added meanwhile is never deleted with it.
 func (f *Facade) leaveChannel(ctx context.Context, userID string, ref d.ChannelRef) error {
-	var deleteAll bool
+	var deleted bool
+	var targets []MediaTarget
 	err := f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		deleteAll = false
+		deleted, targets = false, nil
 		now := f.now()
 		chRec, ch, err := getChannel(ctx, tx, ref)
 		if errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
@@ -158,36 +178,38 @@ func (f *Facade) leaveChannel(ctx context.Context, userID string, ref d.ChannelR
 		}
 		owner := slices.Contains(ch.OwnerUserIDs, userID)
 		_, claimant := ch.Verification.Claims[userID]
-		switch {
-		case owner && len(ch.OwnerUserIDs) == 1, !ch.IsVerified() && claimant && len(ch.Verification.Claims) == 1:
-			deleteAll = true
-			return nil
-		case owner:
-			ch.OwnerUserIDs = slices.DeleteFunc(slices.Clone(ch.OwnerUserIDs), func(id string) bool { return id == userID })
-			touch(ch, userID, now)
-			if err := tx.Set(ctx, chRec); err != nil {
-				return unavailable(err)
-			}
-			ev := dbo4videostreaming.NewEvent(c.ActionOwnerRemoved, userID, now)
-			ev.UserID = userID
-			return f.insertEvent(ctx, tx, ref, ev)
-		case claimant:
-			claims := map[string]dbo4videostreaming.Claim{}
+		if owner && len(ch.OwnerUserIDs) == 1 || !ch.IsVerified() && claimant && len(ch.Verification.Claims) == 1 {
+			deleted = true
+			targets, err = f.deleteChannelTx(ctx, tx, ref, chRec, ch)
+			return err
+		}
+		claims := ch.Verification.Claims
+		if claimant {
+			claims = map[string]dbo4videostreaming.Claim{}
 			for uid, cl := range ch.Verification.Claims {
 				if uid != userID {
 					claims[uid] = cl
 				}
 			}
-			ch.Verification.Claims = claims
-			ch.SyncIndexes()
-			if err := tx.Set(ctx, chRec); err != nil {
-				return unavailable(err)
-			}
 		}
-		return nil
+		setClaims(ch, claims)
+		if owner {
+			ch.OwnerUserIDs = slices.DeleteFunc(slices.Clone(ch.OwnerUserIDs), func(id string) bool { return id == userID })
+		}
+		ch.SyncIndexes()
+		touch(ch, userID, now)
+		if err := tx.Set(ctx, chRec); err != nil {
+			return unavailable(err)
+		}
+		if !owner {
+			return nil
+		}
+		ev := dbo4videostreaming.NewEvent(c.ActionOwnerRemoved, userID, now)
+		ev.UserID = userID
+		return f.insertEvent(ctx, tx, ref, ev)
 	})
-	if err != nil || !deleteAll {
+	if err != nil || !deleted {
 		return err
 	}
-	return f.deleteChannel(ctx, userID, ref, false)
+	return f.afterChannelDeleted(ctx, userID, ref, targets)
 }

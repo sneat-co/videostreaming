@@ -1,7 +1,10 @@
 package facade4videostreaming
 
 import (
+	"context"
 	"testing"
+
+	"github.com/dal-go/dalgo/dal"
 
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
 )
@@ -18,25 +21,29 @@ func TestResolveGoLive(t *testing.T) {
 	land2 := k.saveDest(chID, "landscape", "SECOND-key-0000-0002")
 	port := k.saveDest(chID, "portrait", "PORTRAIT-key-0000-0003")
 
-	// defaults: the first landscape only (vertical off)
-	r, err := k.f.ResolveGoLive(k.ctx, goLive())
+	// no destination named: a bad request, no key opened, no row
+	opened := k.sealer.opened
+	_, err := k.f.ResolveGoLive(k.ctx, goLive())
+	isCode(t, err, dto4videostreaming.ErrBadRequest)
+	if k.sealer.opened != opened {
+		t.Fatal("a key was opened")
+	}
+	r, err := k.f.ResolveGoLive(k.ctx, goLive(land.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Landscape) != 1 || r.Landscape[0].Key.Reveal() != canary || r.Landscape[0].URL != ingest || r.Portrait != nil ||
+	if len(r.Landscape) != 1 || r.Landscape[0].Key.Reveal() != canary || r.Landscape[0].URL != ingest || r.Portrait != nil || r.Handle != "@alexlive" ||
 		r.Background.Landscape != "https://askstage.tv/assets/stream-backgrounds/sunrise-soft-landscape.png" {
 		t.Fatalf("resolved %v", r)
 	}
-	// vertical by default adds the portrait default
-	on := true
-	if err := k.f.SetDefaults(k.ctx, alice, dto4videostreaming.SetDefaultsRequest{ChannelID: chID, VerticalByDefault: &on}); err != nil {
-		t.Fatal(err)
+	if k.sealer.opened != opened+1 {
+		t.Fatalf("opened %d keys, want exactly the named one", k.sealer.opened-opened)
 	}
-	bob := goLive()
+	bob := goLive(land.ID, port.ID)
 	bob.UserID = "u_bob" // an admin of space1
 	r, err = k.f.ResolveGoLive(k.ctx, bob)
 	if err != nil || r.Portrait == nil || r.Portrait.Key.Reveal() != "PORTRAIT-key-0000-0003" {
-		t.Fatalf("vertical default %v %v", r, err)
+		t.Fatalf("vertical %v %v", r, err)
 	}
 	// explicit simulcast + vertical with a preset
 	req := goLive(land.ID, land2.ID, port.ID)
@@ -189,4 +196,48 @@ func TestResolveGoLiveFaults(t *testing.T) {
 			return err
 		}
 	})
+}
+
+func TestResolveBackground(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	rb := func(user, space, platform, ch string, choice dto4videostreaming.BackgroundChoice) (dto4videostreaming.StreamBackgroundURLs, error) {
+		return k.f.ResolveBackground(k.ctx, user, space, platform, ch, choice)
+	}
+	_, err := rb(alice, space1, "youtube", chID, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrChannelNotLinked)
+	k.linked(chID, space1)
+	k.saveDest(chID, "landscape", canary)
+	opened := k.sealer.opened
+	before := len(k.events(chID))
+	urls, err := rb(alice, space1, "youtube", chID, dto4videostreaming.BackgroundChoice{})
+	if err != nil || urls.Portrait != "https://askstage.tv/assets/stream-backgrounds/sunrise-soft-portrait.png" {
+		t.Fatalf("%v %v", urls, err)
+	}
+	bg, _ := k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK})
+	urls, err = rb("u_bob", space1, "youtube", chID, dto4videostreaming.BackgroundChoice{BackgroundID: bg.ID})
+	if err != nil || urls.Landscape != "https://media.sneat.co/m/"+mediaOK+"/stream-landscape" {
+		t.Fatalf("%v %v", urls, err)
+	}
+	if k.sealer.opened != opened || len(k.events(chID)) != before+1 { // +1 = background_added
+		t.Fatal("ResolveBackground opened a key or wrote a row")
+	}
+	_, err = rb("u_mod", space1, "youtube", chID, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrForbidden)
+	_, err = rb(alice, space1, "twitch", chID, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrChannelNotFound)
+	_, err = rb(alice, space1, "youtube", chID2, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrChannelNotFound)
+	_, err = rb("", space1, "youtube", chID, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrUnauthorized)
+	_, err = rb(alice, "", "youtube", chID, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrBadRequest)
+	k.f.db = func(context.Context) (dal.DB, error) { return nil, errBoom }
+	_, err = rb(alice, space1, "youtube", chID, dto4videostreaming.BackgroundChoice{})
+	isCode(t, err, dto4videostreaming.ErrUnavailable)
+	// a custom preset base
+	f := New(nil, Options{PresetBaseURL: "https://cdn.example/bg/"})
+	if f.presetURLs("nope").Landscape != "https://cdn.example/bg/sunrise-soft-landscape.png" {
+		t.Fatal("preset base")
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sneat-co/videostreaming/backend/const4videostreaming"
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
@@ -17,6 +18,8 @@ import (
 type Claim struct {
 	Code      string    `json:"code" firestore:"code"`
 	ExpiresAt time.Time `json:"expiresAt" firestore:"expiresAt"`
+	// LastCheckedAt is the last YouTube check of this claim (rate limit).
+	LastCheckedAt *time.Time `json:"lastCheckedAt,omitempty" firestore:"lastCheckedAt,omitempty"`
 }
 
 // Verification is how the channel's ownership was (or is being) proven.
@@ -25,7 +28,7 @@ type Verification struct {
 	Method           string           `json:"method" firestore:"method"`
 	VerifiedAt       *time.Time       `json:"verifiedAt,omitempty" firestore:"verifiedAt,omitempty"`
 	VerifiedByUserID string           `json:"verifiedByUserID,omitempty" firestore:"verifiedByUserID,omitempty"`
-	Claims           map[string]Claim `json:"claims,omitempty" firestore:"claims,omitempty"` // userID -> claim, pending only
+	Claims           map[string]Claim `json:"claims,omitempty" firestore:"claims,omitempty"` // userID -> live claim (a first or a co-owner proof)
 }
 
 // SpaceLink records who linked a Space and when.
@@ -93,8 +96,8 @@ func (c *ChannelDbo) Validate() error {
 	if c.Platform != const4videostreaming.PlatformYouTube {
 		return fmt.Errorf("channel: platform %q", c.Platform)
 	}
-	if c.Title == "" || len(c.Title) > const4videostreaming.MaxChannelTitle {
-		return errors.New("channel: title required, at most 200 bytes")
+	if c.Title == "" || utf8.RuneCountInString(c.Title) > const4videostreaming.MaxChannelTitle {
+		return errors.New("channel: title required, at most 100 characters")
 	}
 	if len(c.Handle) > const4videostreaming.MaxHandleBytes {
 		return errors.New("channel: handle too long")
@@ -107,8 +110,8 @@ func (c *ChannelDbo) Validate() error {
 		if len(c.OwnerUserIDs) == 0 || c.Verification.VerifiedAt == nil || c.Verification.VerifiedByUserID == "" {
 			return errors.New("channel: a verified channel needs an owner and a verification time")
 		}
-		if len(c.Verification.Claims) > 0 || c.ExpiresAt != nil {
-			return errors.New("channel: a verified channel keeps no claims and no expiry")
+		if c.ExpiresAt != nil {
+			return errors.New("channel: a verified channel never expires")
 		}
 	case const4videostreaming.VerificationPending:
 		if len(c.OwnerUserIDs) > 0 || len(c.Spaces) > 0 {

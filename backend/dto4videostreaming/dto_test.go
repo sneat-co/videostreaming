@@ -121,3 +121,45 @@ func TestValidators(t *testing.T) {
 		t.Error("IsEmpty")
 	}
 }
+
+func TestUnavailableCauses(t *testing.T) {
+	inner := errors.New("store down: secret detail")
+	err := Unavailable(CauseStore, inner)
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, inner) || CauseOf(err) != "store" || CodeOf(err) != ErrUnavailable ||
+		strings.Contains(err.Error(), "secret") || err.Error() != "unavailable (store)" {
+		t.Fatalf("%v", err)
+	}
+	yt := YouTubeUnavailable(inner)
+	if CodeOf(yt) != ErrYouTubeUnavailable || CauseOf(yt) != CauseYouTube {
+		t.Fatalf("%v", yt)
+	}
+	if CauseOf(ErrForbidden) != "" || ErrTooManyRequests.Status != 429 {
+		t.Fatal("no cause")
+	}
+}
+
+func TestSetDefaultsDestinationsValidate(t *testing.T) {
+	const ch = "UCa1B2c3D4e5F6g7H8i9J0kL"
+	ids := func(v ...string) *[]string { return &v }
+	str := func(v string) *string { return &v }
+	for i, r := range []SetDefaultsRequest{
+		{ChannelID: ch, LandscapeDestinationIDs: ids("aB3dE6", "aB3dE7")},
+		{ChannelID: ch, LandscapeDestinationIDs: ids()},
+		{ChannelID: ch, PortraitDestinationID: str("")},
+		{ChannelID: ch, PortraitDestinationID: str("aB3dE6")},
+	} {
+		if err := r.Validate(); err != nil {
+			t.Errorf("ok #%d: %v", i, err)
+		}
+	}
+	for i, r := range []SetDefaultsRequest{
+		{ChannelID: ch, LandscapeDestinationIDs: ids("aB3dE6", "aB3dE7", "aB3dE8")},
+		{ChannelID: ch, LandscapeDestinationIDs: ids("x")},
+		{ChannelID: ch, LandscapeDestinationIDs: ids("aB3dE6", "aB3dE6")},
+		{ChannelID: ch, PortraitDestinationID: str("x")},
+	} {
+		if !errors.Is(r.Validate(), ErrBadRequest) {
+			t.Errorf("bad #%d accepted", i)
+		}
+	}
+}

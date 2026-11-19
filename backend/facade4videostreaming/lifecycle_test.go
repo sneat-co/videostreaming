@@ -1,7 +1,13 @@
 package facade4videostreaming
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
+	"time"
+
+	d "github.com/sneat-co/videostreaming/backend/dal4videostreaming"
 
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
 )
@@ -30,7 +36,7 @@ func TestDeleteChannel(t *testing.T) {
 	if len(k.media.unlinked) != 1 || len(k.links.unlinked) != 1 || k.links.unlinked[0] != space1+","+space2+"|"+chID {
 		t.Fatalf("unlinks media %v spaces %v", k.media.unlinked, k.links.unlinked)
 	}
-	_, err = k.f.ResolveGoLive(k.ctx, goLive())
+	_, err = k.f.ResolveGoLive(k.ctx, goLive("abcdef"))
 	isCode(t, err, dto4videostreaming.ErrChannelNotFound)
 }
 
@@ -123,5 +129,44 @@ func TestLeaveChannelGone(t *testing.T) {
 	k := newKit(t)
 	if err := k.f.leaveChannel(k.ctx, alice, youtubeRef(chID)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// DeleteUserData releases media as the leaving user; a refused unlink is
+// logged by fixed message and the deletion still completes.
+func TestDeleteUserDataMediaUnlinkFailureLogged(t *testing.T) {
+	k := newKit(t)
+	var logs bytes.Buffer
+	k.f.o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	k.verified(chID)
+	if _, err := k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK}); err != nil {
+		t.Fatal(err)
+	}
+	k.media.unlinkErr = errBoom
+	if err := k.f.DeleteUserData(k.ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "media unlink failed") || strings.Contains(logs.String(), "boom") {
+		t.Fatalf("logs %q", logs.String())
+	}
+	_, err := k.f.GetChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID})
+	isCode(t, err, dto4videostreaming.ErrChannelNotFound)
+}
+
+// A pending channel keeps a TTL for its remaining claimants when one leaves.
+func TestLeavePendingRecomputesExpiry(t *testing.T) {
+	k := newKit(t)
+	_, _ = k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	k.now = k.now.Add(5 * time.Minute)
+	_, _ = k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID})
+	if err := k.f.DeleteUserData(k.ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	rec, ch := d.NewChannelRecord(youtubeRef(chID))
+	if err := k.db.Get(k.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if ch.ExpiresAt == nil || !ch.ExpiresAt.Equal(k.now.Add(-5*time.Minute).Add(15*time.Minute)) || len(ch.ClaimantUserIDs) != 1 {
+		t.Fatalf("expiry %v claimants %v", ch.ExpiresAt, ch.ClaimantUserIDs)
 	}
 }
