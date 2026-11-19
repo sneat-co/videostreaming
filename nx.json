@@ -93,7 +93,7 @@
   },
   "release": {
     "projects": [
-      "ext-template-runtime"
+      "ext-videostreaming-runtime"
     ],
     "projectsRelationship": "fixed",
     "docker": {

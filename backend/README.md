@@ -1,6 +1,6 @@
-# Template backend
+# Videostreaming backend
 
-Go domain module for this extension. Module path: `github.com/sneat-co/template/backend`
+Go domain module for this extension. Module path: `github.com/sneat-co/videostreaming/backend`
 (the module is rooted here in `backend/`, not at the repo root — same shape as
 `eventius/backend` and `togethered/backend`).
 
@@ -18,33 +18,36 @@ anywhere, no GOPRIVATE needed).
 
 ## What's here
 
-This scaffold ships one placeholder vertical slice, wired end to end, so
-`go build ./...` and `go test ./...` prove the shape works before you write
-anything real:
+Video streaming channels (approved layout, 2026-11-19): a global YouTube
+channel record verified by a description code, its owners, linked Spaces,
+write-only stream destinations (keys sealed through a host-bound
+`SecretSealer`), custom backgrounds (references to the shared media module)
+and the go-live resolution AskStage calls.
+
+```
+ext/videostreaming/platforms/youtube/channels/{channelID}
+  …/destinations/{destinationID}   max 6, key sealed, orientation-tagged
+  …/backgrounds/{backgroundID}     max 5, mediaID only
+  …/streamEvents/{eventID}               audit, TTL on expiresAt (400 days)
+```
 
 | Package | What it is |
 |---|---|
-| `const4template` | Extension ID (plain string constant) |
-| `models4template` | A placeholder DBO + dalgo key builder |
-| `facade4template` | `Facade` (injected `dal.DB` + ports) and one example command, `CreateExampleItem` |
+| `const4videostreaming` | Extension ID, collection names, caps, presets |
+| `dto4videostreaming` | Requests, views, the contract §4 go-live shapes, fixed error codes, redacting `Secret`/`StreamTarget` |
+| `dbo4videostreaming` | Stored shapes; `Validate()` holds the model limits |
+| `dal4videostreaming` | Keys and queries |
+| `facade4videostreaming` | Commands and the ports the host binds (`ports.go`) |
+| `youtube4videostreaming` | API-key adapter of the `YouTube` port (channels.list) |
+| `api4videostreaming` | HTTP routes under `/v0/videostreaming/` |
+| `videostreamingext` | `NewRuntime` + options: what the host wires |
 
-**Delete the placeholder as you build real domain logic.** Nothing here is
-product code — it exists to prove the wiring, the way `Home.astro`'s example
-copy in `landings/` does for the frontend.
-
-## Adding a real port
-
-1. Define the interface in `facade4template` (or a new file) — small, one or
-   two methods, primitives + the extension's own spec types only. Never leak
-   another extension's DBO/DTO across it.
-2. Add it as a `Facade` field + `NewFacade` parameter.
-3. Write the real adapter in the host: `sneat-go/pkg/modules/<id>/adapters.go`,
-   registered alongside the extension's `module.go`.
-4. Fake the port in tests — see `facade_test.go`'s `fakeIDGenerator`.
-
-See `eventius/backend/eventius/ports.go` or
-`togethered/backend/facade4togd/ports.go` for real, larger examples of the
-same shape.
+Ports the host binds: `SecretSealer` (platformcrypto.SecretBox),
+`SpaceRoles`, `MediaLibrary` (sneat-images facade4media, plus a link adapter
+for target type `videostreaming.channelBackground`), `YouTube` (or an API
+key), optional `SpaceChannelLinks` (askstage's Space-side copy), and an
+`Authenticate` func for the API. Firestore rules: `firebase/policy.json`
+makes `ext/videostreaming/**` server-only.
 
 ## Build & test
 
