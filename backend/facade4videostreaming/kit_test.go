@@ -115,8 +115,8 @@ func (m *media) Link(_ context.Context, userID, requestID, mediaID string, t Med
 	return m.linkErr
 }
 
-func (m *media) Unlink(_ context.Context, userID string, t MediaTarget, role string) error {
-	m.unlinked = append(m.unlinked, t.ID)
+func (m *media) Unlink(_ context.Context, userID, mediaID string, t MediaTarget, role string) error {
+	m.unlinked = append(m.unlinked, mediaID+"|"+t.ID)
 	return m.unlinkErr
 }
 

@@ -119,22 +119,34 @@ func (f *Facade) AddBackground(ctx context.Context, userID string, req dto4video
 		return nil
 	})
 	if err != nil {
-		f.unlinkMedia(ctx, userID, target)
+		f.unlinkMedia(ctx, userID, mediaRelease{mediaID: req.MediaID, target: target})
 		return dto4videostreaming.BackgroundOption{}, err
 	}
 	return opt, nil
 }
 
+// mediaRelease is one media link to remove after its background is gone.
+type mediaRelease struct {
+	mediaID string
+	target  MediaTarget
+}
+
 // unlinkMedia releases a background's media link; a failure is logged (by
 // fixed message) and leaves the asset referenced, never a broken background.
-func (f *Facade) unlinkMedia(ctx context.Context, userID string, target MediaTarget) {
-	if err := f.o.Media.Unlink(ctx, userID, target, c.MediaRole); err != nil {
-		f.o.Logger.WarnContext(ctx, "videostreaming: media unlink failed", "target", target.ID)
+func (f *Facade) unlinkMedia(ctx context.Context, userID string, r mediaRelease) {
+	if err := f.o.Media.Unlink(ctx, userID, r.mediaID, r.target, c.MediaRole); err != nil {
+		f.o.Logger.WarnContext(ctx, "videostreaming: media unlink failed", "target", r.target.ID)
 	}
 }
 
 // DeleteBackground deletes a custom background and releases its media link
-// (the media module's 30-day orphan grace then purges the blob). If it was
+// (the media module's 30-day orphan grace then purges the blob). Crash
+// safety, by choice: the record is deleted first and the link is released
+// after commit, by the mediaID read in the transaction (passed to Unlink, as
+// the record is gone). A crash between the two leaves at worst one extra
+// durable link (storage kept, nothing broken), the same trade as
+// AddBackground; unlinking first could leave a background whose media the
+// orphan sweep purges. If it was
 // the channel default, the same transaction resets the default to the
 // sunrise-soft preset; shows that picked it fall back at go-live.
 func (f *Facade) DeleteBackground(ctx context.Context, userID string, req dto4videostreaming.BackgroundRequest) error {
@@ -148,22 +160,22 @@ func (f *Facade) DeleteBackground(ctx context.Context, userID string, req dto4vi
 		return unavailableBy(dto4videostreaming.CauseNotBound, errNoMedia)
 	}
 	ref := youtubeRef(req.ChannelID)
-	var found bool
+	var released *mediaRelease
 	err := f.readwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		found = false
+		released = nil
 		now := f.now()
 		chRec, ch, err := ownedChannel(ctx, tx, userID, ref)
 		if err != nil {
 			return err
 		}
-		rec, _ := d.NewBackgroundRecord(ref, req.BackgroundID)
+		rec, bg := d.NewBackgroundRecord(ref, req.BackgroundID)
 		if err := tx.Get(ctx, rec); err != nil {
 			if record.IsNotFound(err) {
 				return nil
 			}
 			return unavailable(err)
 		}
-		found = true
+		released = &mediaRelease{mediaID: bg.MediaID, target: mediaTarget(ref, req.BackgroundID)}
 		if err := tx.Delete(ctx, rec.Key()); err != nil {
 			return unavailable(err)
 		}
@@ -178,8 +190,8 @@ func (f *Facade) DeleteBackground(ctx context.Context, userID string, req dto4vi
 		ev.BackgroundID = req.BackgroundID
 		return f.insertEvent(ctx, tx, ref, ev)
 	})
-	if err == nil && found {
-		f.unlinkMedia(ctx, userID, mediaTarget(ref, req.BackgroundID))
+	if err == nil && released != nil {
+		f.unlinkMedia(ctx, userID, *released)
 	}
 	return err
 }

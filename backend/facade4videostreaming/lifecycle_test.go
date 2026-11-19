@@ -33,7 +33,7 @@ func TestDeleteChannel(t *testing.T) {
 	if got := k.events(chID); len(got) != 0 {
 		t.Fatalf("events left %v", got)
 	}
-	if len(k.media.unlinked) != 1 || len(k.links.unlinked) != 1 || k.links.unlinked[0] != space1+","+space2+"|"+chID {
+	if len(k.media.unlinked) != 1 || !strings.HasPrefix(k.media.unlinked[0], mediaOK+"|youtube/"+chID+"/bg_") || len(k.links.unlinked) != 1 || k.links.unlinked[0] != space1+","+space2+"|"+chID {
 		t.Fatalf("unlinks media %v spaces %v", k.media.unlinked, k.links.unlinked)
 	}
 	_, err = k.f.ResolveGoLive(k.ctx, goLive("abcdef"))
