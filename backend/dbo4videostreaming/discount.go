@@ -98,14 +98,17 @@ func (c DiscountClaim) Validate() error {
 	if c.ReservedAt.IsZero() || c.ExpiresAt.IsZero() {
 		return errors.New("discount: reservedAt and expiresAt are required")
 	}
+	if !c.ExpiresAt.After(c.ReservedAt) {
+		return errors.New("discount: expiresAt must be after reservedAt")
+	}
 	switch c.Status {
 	case DiscountStatusReserved:
 	case DiscountStatusConsumed:
-		if c.ConsumedAt == nil {
+		if c.ConsumedAt == nil || c.ConsumedAt.IsZero() {
 			return errors.New("discount: a consumed claim needs consumedAt")
 		}
 	case DiscountStatusReleased:
-		if c.ReleasedAt == nil {
+		if c.ReleasedAt == nil || c.ReleasedAt.IsZero() {
 			return errors.New("discount: a released claim needs releasedAt")
 		}
 	default:

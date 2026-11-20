@@ -20,22 +20,25 @@ func TestDiscountClaimValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]func(*DiscountClaim){
-		"kind":     func(c *DiscountClaim) { c.Kind = "x" },
-		"codeID":   func(c *DiscountClaim) { c.CodeID = "" },
-		"payer":    func(c *DiscountClaim) { c.PayerUserID = "" },
-		"platform": func(c *DiscountClaim) { c.Channel.Platform = "" },
-		"chanID":   func(c *DiscountClaim) { c.Channel.ChannelID = "" },
-		"off":      func(c *DiscountClaim) { c.AmountOffMinor = 0 },
-		"list":     func(c *DiscountClaim) { c.ListMinor = 0 },
-		"paid-neg": func(c *DiscountClaim) { c.PaidMinor = -1 },
-		"paid-sum": func(c *DiscountClaim) { c.PaidMinor = 1 },
-		"units":    func(c *DiscountClaim) { c.Units = 0 },
-		"rail":     func(c *DiscountClaim) { c.Rail = "x" },
-		"reserved": func(c *DiscountClaim) { c.ReservedAt = time.Time{} },
-		"expires":  func(c *DiscountClaim) { c.ExpiresAt = time.Time{} },
-		"status":   func(c *DiscountClaim) { c.Status = "x" },
-		"consumed": func(c *DiscountClaim) { c.Status = DiscountStatusConsumed },
-		"released": func(c *DiscountClaim) { c.Status = DiscountStatusReleased },
+		"kind":          func(c *DiscountClaim) { c.Kind = "x" },
+		"codeID":        func(c *DiscountClaim) { c.CodeID = "" },
+		"payer":         func(c *DiscountClaim) { c.PayerUserID = "" },
+		"platform":      func(c *DiscountClaim) { c.Channel.Platform = "" },
+		"chanID":        func(c *DiscountClaim) { c.Channel.ChannelID = "" },
+		"off":           func(c *DiscountClaim) { c.AmountOffMinor = 0 },
+		"list":          func(c *DiscountClaim) { c.ListMinor = 0 },
+		"paid-neg":      func(c *DiscountClaim) { c.PaidMinor = -1 },
+		"paid-sum":      func(c *DiscountClaim) { c.PaidMinor = 1 },
+		"units":         func(c *DiscountClaim) { c.Units = 0 },
+		"rail":          func(c *DiscountClaim) { c.Rail = "x" },
+		"reserved":      func(c *DiscountClaim) { c.ReservedAt = time.Time{} },
+		"expires":       func(c *DiscountClaim) { c.ExpiresAt = time.Time{} },
+		"window":        func(c *DiscountClaim) { c.ExpiresAt = c.ReservedAt },
+		"zero-consumed": func(c *DiscountClaim) { c.Status, c.ConsumedAt = DiscountStatusConsumed, &time.Time{} },
+		"zero-released": func(c *DiscountClaim) { c.Status, c.ReleasedAt = DiscountStatusReleased, &time.Time{} },
+		"status":        func(c *DiscountClaim) { c.Status = "x" },
+		"consumed":      func(c *DiscountClaim) { c.Status = DiscountStatusConsumed },
+		"released":      func(c *DiscountClaim) { c.Status = DiscountStatusReleased },
 	}
 	for name, mut := range cases {
 		c := claim()
@@ -50,6 +53,11 @@ func TestDiscountClaimValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = claim()
+	c.Kind = DiscountKindCode
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c = claim()
 	c.Status, c.ReleasedAt, c.Rail = DiscountStatusReleased, &now, DiscountRailHosted
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
@@ -58,6 +66,9 @@ func TestDiscountClaimValidate(t *testing.T) {
 
 func TestDiscountClaimIsLive(t *testing.T) {
 	c := claim()
+	if c.IsLive(c.ExpiresAt) {
+		t.Error("expiry instant is free")
+	}
 	if !c.IsLive(now) || c.IsLive(now.Add(2*time.Hour)) {
 		t.Error("reserved is live only until expiry")
 	}

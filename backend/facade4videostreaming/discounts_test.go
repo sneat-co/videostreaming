@@ -26,10 +26,18 @@ func (k *kit) rwTx(fn func(ctx context.Context, tx dal.ReadwriteTransaction) err
 }
 
 func (k *kit) readDiscount(product string) (*DiscountClaim, bool, error) {
+	return k.readDiscountOf("youtube", chID, product)
+}
+
+func (k *kit) readDiscountOf(platform, id string, product ...string) (*DiscountClaim, bool, error) {
+	p := "askstage"
+	if len(product) > 0 {
+		p = product[0]
+	}
 	var c *DiscountClaim
 	var ok bool
 	err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) (err error) {
-		c, ok, err = ReadChannelFirstDiscountTx(ctx, tx, "youtube", chID, product)
+		c, ok, err = ReadChannelFirstDiscountTx(ctx, tx, platform, id, p)
 		return
 	})
 	return c, ok, err
@@ -94,6 +102,19 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 	if err := write("youtube", chID, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
 		t.Fatalf("missing channel: %v", err)
 	}
+	for _, bad := range [][2]string{{"", chID}, {"youtube", ""}, {"you/tube", chID}, {"youtube", "a/b"}} {
+		if err := write(bad[0], bad[1], "askstage", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+			t.Fatalf("bad ref %v: %v", bad, err)
+		}
+	}
+	if _, _, err := k.readDiscountOf("", ""); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+		t.Fatalf("read bad ref: %v", err)
+	}
+	other := claim
+	other.Channel.ChannelID = chID2
+	if err := write("youtube", chID, "askstage", other); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+		t.Fatalf("mismatched channel: %v", err)
+	}
 	k.verified(chID)
 	if err := write("youtube", chID, "a.b", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("bad product: %v", err)
@@ -113,5 +134,36 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 	k.fail("update", 1)
 	if err := write("youtube", chID, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrUnavailable) {
 		t.Fatalf("update error: %v", err)
+	}
+}
+
+func TestChannelFirstDiscountPendingAndLifecycle(t *testing.T) {
+	k := newKit(t)
+	if _, err := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok, err := k.readDiscount("askstage"); c != nil || ok || err != nil {
+		t.Fatalf("pending channel must read as absent: %v %v %v", c, ok, err)
+	}
+	k.verified(chID)
+	claim := discountClaim(k)
+	write := func(c DiscountClaim) {
+		t.Helper()
+		if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", c)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rel := k.now.Add(time.Minute)
+	claim.Status, claim.ReleasedAt = "released", &rel
+	write(claim)
+	claim.Status, claim.ReleasedAt = "reserved", nil
+	write(claim)
+	claim.Status, claim.ConsumedAt = "consumed", &rel
+	write(claim)
+	got, _, err := k.readDiscount("askstage")
+	if err != nil || got.Status != "consumed" || got.ReleasedAt != nil || got.ConsumedAt == nil {
+		t.Fatalf("lifecycle: %+v %v", got, err)
 	}
 }
