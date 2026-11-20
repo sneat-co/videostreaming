@@ -17,6 +17,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo/recordset"
 	"github.com/dal-go/record"
+	"github.com/dal-go/record/update"
 	d "github.com/sneat-co/videostreaming/backend/dal4videostreaming"
 	"github.com/sneat-co/videostreaming/backend/dbo4videostreaming"
 	"github.com/sneat-co/videostreaming/backend/dto4videostreaming"
@@ -232,6 +233,13 @@ func (t *faultTx) Insert(ctx context.Context, r record.Record, o ...dal.InsertOp
 		return err
 	}
 	return t.ReadwriteTransaction.Insert(ctx, r, o...)
+}
+
+func (t *faultTx) Update(ctx context.Context, k *record.Key, u []update.Update, p ...dal.Precondition) error {
+	if err := t.f.hit("update"); err != nil {
+		return err
+	}
+	return t.ReadwriteTransaction.Update(ctx, k, u, p...)
 }
 
 func (t *faultTx) Delete(ctx context.Context, k *record.Key) error {

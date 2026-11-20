@@ -1,0 +1,90 @@
+package dbo4videostreaming
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func claim() DiscountClaim {
+	return DiscountClaim{
+		Kind: DiscountKindVoucher, CodeID: "V7K2QX9MPA", ReferrerUserID: "uAl", PayerUserID: "uBob",
+		Channel: DiscountChannel{Platform: "youtube", ChannelID: "UCbob"}, SpaceID: "sp1",
+		AmountOffMinor: 1500, ListMinor: 2900, PaidMinor: 1400, Units: 1, Rail: DiscountRailDirect, ChargeRef: "ch1",
+		Status: DiscountStatusReserved, ReservedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+}
+
+func TestDiscountClaimValidate(t *testing.T) {
+	if err := claim().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*DiscountClaim){
+		"kind":     func(c *DiscountClaim) { c.Kind = "x" },
+		"codeID":   func(c *DiscountClaim) { c.CodeID = "" },
+		"payer":    func(c *DiscountClaim) { c.PayerUserID = "" },
+		"platform": func(c *DiscountClaim) { c.Channel.Platform = "" },
+		"chanID":   func(c *DiscountClaim) { c.Channel.ChannelID = "" },
+		"off":      func(c *DiscountClaim) { c.AmountOffMinor = 0 },
+		"list":     func(c *DiscountClaim) { c.ListMinor = 0 },
+		"paid-neg": func(c *DiscountClaim) { c.PaidMinor = -1 },
+		"paid-sum": func(c *DiscountClaim) { c.PaidMinor = 1 },
+		"units":    func(c *DiscountClaim) { c.Units = 0 },
+		"rail":     func(c *DiscountClaim) { c.Rail = "x" },
+		"reserved": func(c *DiscountClaim) { c.ReservedAt = time.Time{} },
+		"expires":  func(c *DiscountClaim) { c.ExpiresAt = time.Time{} },
+		"status":   func(c *DiscountClaim) { c.Status = "x" },
+		"consumed": func(c *DiscountClaim) { c.Status = DiscountStatusConsumed },
+		"released": func(c *DiscountClaim) { c.Status = DiscountStatusReleased },
+	}
+	for name, mut := range cases {
+		c := claim()
+		mut(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+	c := claim()
+	c.Status, c.ConsumedAt = DiscountStatusConsumed, &now
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c = claim()
+	c.Status, c.ReleasedAt, c.Rail = DiscountStatusReleased, &now, DiscountRailHosted
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscountClaimIsLive(t *testing.T) {
+	c := claim()
+	if !c.IsLive(now) || c.IsLive(now.Add(2*time.Hour)) {
+		t.Error("reserved is live only until expiry")
+	}
+	c.Status = DiscountStatusConsumed
+	if !c.IsLive(now.Add(99 * time.Hour)) {
+		t.Error("consumed is always live")
+	}
+	c.Status = DiscountStatusReleased
+	if c.IsLive(now) {
+		t.Error("released is free")
+	}
+}
+
+func TestChannelFirstDiscounts(t *testing.T) {
+	ch := verified()
+	ch.FirstDiscounts = map[string]DiscountClaim{"askstage": claim()}
+	if err := ch.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	ch.FirstDiscounts = map[string]DiscountClaim{"bad.id": claim()}
+	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "product ID") {
+		t.Fatal(err)
+	}
+	bad := claim()
+	bad.Kind = "x"
+	ch.FirstDiscounts = map[string]DiscountClaim{"askstage": bad}
+	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "firstDiscounts[askstage]") {
+		t.Fatal(err)
+	}
+}

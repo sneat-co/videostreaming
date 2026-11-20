@@ -57,6 +57,7 @@ type ChannelDbo struct {
 	DefaultBackground     dto4videostreaming.BackgroundChoice    `json:"defaultBackground" firestore:"defaultBackground"`
 	VerticalByDefault     bool                                   `json:"verticalByDefault" firestore:"verticalByDefault"`
 	DefaultDestinationIDs dto4videostreaming.DefaultDestinations `json:"defaultDestinationIDs" firestore:"defaultDestinationIDs"`
+	FirstDiscounts        map[string]DiscountClaim               `json:"firstDiscounts,omitempty" firestore:"firstDiscounts,omitempty"` // productID -> the channel's one first-purchase discount claim
 	ExpiresAt             *time.Time                             `json:"expiresAt,omitempty" firestore:"expiresAt,omitempty"`
 	CreatedAt             time.Time                              `json:"createdAt" firestore:"createdAt"`
 	CreatedByUserID       string                                 `json:"createdByUserID" firestore:"createdByUserID"`
@@ -154,6 +155,14 @@ func (c *ChannelDbo) Validate() error {
 	}
 	if c.VerticalByDefault && c.DefaultDestinationIDs.Portrait == "" {
 		return errors.New("channel: verticalByDefault needs a portrait destination")
+	}
+	for productID, claim := range c.FirstDiscounts {
+		if err := ValidateDiscountProductID(productID); err != nil {
+			return fmt.Errorf("channel: %w", err)
+		}
+		if err := claim.Validate(); err != nil {
+			return fmt.Errorf("channel: firstDiscounts[%s]: %w", productID, err)
+		}
 	}
 	return validateAudit(c.CreatedAt, c.CreatedByUserID, c.UpdatedAt, c.UpdatedByUserID)
 }
