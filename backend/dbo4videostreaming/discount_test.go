@@ -131,9 +131,13 @@ func TestChannelTombstone(t *testing.T) {
 	if err := p.Validate(); err == nil {
 		t.Fatal("pending needs expiresAt")
 	}
-	p.FirstDiscounts = map[string]DiscountClaim{"askstage": claim()}
-	if err := p.Validate(); err != nil {
-		t.Fatal("a pending channel holding claims needs no expiresAt", err)
+	rel := claim()
+	rel.Status, rel.ReleasedAt = DiscountStatusReleased, &now
+	for _, c := range []DiscountClaim{claim(), rel} {
+		p.FirstDiscounts = map[string]DiscountClaim{"askstage": c}
+		if err := p.Validate(); err != nil {
+			t.Fatal("a pending channel holding claims needs no expiresAt", err)
+		}
 	}
 }
 

@@ -111,7 +111,7 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 	if _, _, err := k.readDiscountOf("", ""); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("read bad ref: %v", err)
 	}
-	for _, id := range []string{".", "..", "__x__", strings.Repeat("a", 1501)} {
+	for _, id := range []string{".", "..", "__x__", strings.Repeat("a", 1501), "\xff"} {
 		if err := write("youtube", id, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 			t.Fatalf("doc id %q: %v", id, err)
 		}
@@ -371,8 +371,21 @@ func TestPendingChannelWithFreeClaim(t *testing.T) {
 	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustChannel(t, k); got.ExpiresAt == nil {
-		t.Fatal("a pending channel with only released claims must TTL-expire")
+	got := mustChannel(t, k)
+	if got.ExpiresAt == nil || len(got.FirstDiscounts) != 0 {
+		t.Fatalf("revival prunes released claims and the pending channel TTL-expires: %+v", got)
+	}
+	// An unreleased claim written onto it clears the TTL; releasing it later keeps the doc valid.
+	claim.Status, claim.ReleasedAt = "consumed", nil
+	claim.ConsumedAt = &k.now
+	k.writeClaim(t, claim)
+	if got := mustChannel(t, k); got.ExpiresAt != nil || len(got.FirstDiscounts) != 1 {
+		t.Fatalf("an unreleased claim must clear expiresAt: %+v", got)
+	}
+	claim.Status, claim.ConsumedAt, claim.ReleasedAt = "released", nil, &k.now
+	k.writeClaim(t, claim)
+	if got := mustChannel(t, k); got.Validate() != nil {
+		t.Fatalf("pending channel with a released claim stays valid: %v", got.Validate())
 	}
 }
 

@@ -3,6 +3,7 @@ package facade4videostreaming
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -31,7 +32,7 @@ const (
 
 // validDocID rejects what Firestore refuses as a document ID.
 func validDocID(id string) bool {
-	return id != "" && len(id) <= 1500 && id != "." && id != ".." &&
+	return id != "" && len(id) <= 1500 && utf8.ValidString(id) && id != "." && id != ".." &&
 		!strings.Contains(id, "/") && !(strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__"))
 }
 
@@ -79,7 +80,9 @@ func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platfor
 // WriteChannelFirstDiscountTx stores claim at firstDiscounts.<productID> of an
 // existing document (verified, pending or tombstone) inside the caller's transaction, touching nothing else. It
 // issues no read (so it may follow other writes); a missing channel is
-// ErrChannelNotFound. The claim must name the same channel.
+// ErrChannelNotFound. Writing an unreleased claim also clears expiresAt; a
+// released claim leaves it, so a pending channel left with only released
+// claims has no TTL until its next mutation (ClaimChannel restores it). The claim must name the same channel.
 func WriteChannelFirstDiscountTx(ctx context.Context, tx dal.ReadwriteTransaction, platform, channelID, productID string, claim DiscountClaim) error {
 	if err := dbo4videostreaming.ValidateDiscountProductID(productID); err != nil {
 		return dto4videostreaming.Invalid("%v", err)
@@ -94,8 +97,13 @@ func WriteChannelFirstDiscountTx(ctx context.Context, tx dal.ReadwriteTransactio
 		return dto4videostreaming.Invalid("discount: claim.channel does not match the channel")
 	}
 	ref := d.ChannelRef{Platform: platform, ChannelID: channelID}
-	path := update.FieldPath{"firstDiscounts", productID}
-	if err := tx.Update(ctx, d.NewChannelKey(ref), []update.Update{update.ByFieldPath(path, claim)}); err != nil {
+	updates := []update.Update{update.ByFieldPath(update.FieldPath{"firstDiscounts", productID}, claim)}
+	if claim.Status != dbo4videostreaming.DiscountStatusReleased {
+		// An unreleased claim must never be TTL-erased: drop a pending channel's
+		// expiresAt in the same write (a no-op on verified channels and tombstones).
+		updates = append(updates, update.DeleteByFieldName("expiresAt"))
+	}
+	if err := tx.Update(ctx, d.NewChannelKey(ref), updates); err != nil {
 		if record.IsNotFound(err) {
 			return dto4videostreaming.ErrChannelNotFound
 		}

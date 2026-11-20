@@ -156,7 +156,7 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 		rec, ch, err := getChannel(ctx, tx, ref)
 		switch {
 		case errors.Is(err, dto4videostreaming.ErrChannelNotFound):
-			marks := ch.FirstDiscounts // a tombstone's claims survive the re-claim
+			marks := dbo4videostreaming.RetainedClaims(ch.FirstDiscounts) // a tombstone's unreleased claims survive the re-claim
 			*ch = dbo4videostreaming.ChannelDbo{
 				FirstDiscounts:    marks,
 				Platform:          c.PlatformYouTube,
