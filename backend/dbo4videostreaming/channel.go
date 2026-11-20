@@ -191,6 +191,9 @@ func (c *ChannelDbo) validateDiscounts() error {
 		if err := claim.Validate(); err != nil {
 			return fmt.Errorf("channel: firstDiscounts[%s]: %w", productID, err)
 		}
+		if claim.Channel.Platform != c.Platform {
+			return fmt.Errorf("channel: firstDiscounts[%s]: claim names another platform", productID)
+		}
 	}
 	return nil
 }

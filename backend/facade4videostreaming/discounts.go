@@ -3,6 +3,7 @@ package facade4videostreaming
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -44,9 +45,9 @@ func validChannelRef(platform, channelID string) error {
 
 // ReadChannelFirstDiscountTx reads the channel's first-purchase discount claim
 // for productID inside the caller's transaction. The bool reports whether the
-// channel exists. A tombstone (a deleted channel that kept its claims) exists
-// and returns its claim; a pending channel holding no claims is absent (its TTL
-// would erase one). The claim is nil when the channel has none for
+// channel exists: true for a verified channel, and for a tombstone or pending
+// channel only while it holds a live claim for productID (consumed, or reserved
+// and not expired); such a channel never reads as eligible. The claim is nil when the channel has none for
 // the product. Call it before any write in tx (Firestore reads-before-writes).
 func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platform, channelID, productID string) (*DiscountClaim, bool, error) {
 	if err := dbo4videostreaming.ValidateDiscountProductID(productID); err != nil {
@@ -62,16 +63,21 @@ func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platfor
 		}
 		return nil, false, unavailable(err)
 	}
-	// A tombstone (a deleted channel keeping its claims) exists for this check.
-	// A pending channel holding no claims is absent: its TTL would erase one.
-	if !ch.IsVerified() && len(ch.FirstDiscounts) == 0 {
+	claim, ok := ch.FirstDiscounts[productID]
+	if ch.IsVerified() {
+		if !ok {
+			return nil, true, nil
+		}
+		return &claim, true, nil
+	}
+	// A tombstone (deleted channel) or an unverified pending channel is never an
+	// eligible channel: it exists for this check only while it holds a LIVE
+	// claim for the product (so the checkout sees it and can settle it). A
+	// non-live claim is still returned, with exists == false.
+	if !ok {
 		return nil, false, nil
 	}
-	claim, ok := ch.FirstDiscounts[productID]
-	if !ok {
-		return nil, true, nil
-	}
-	return &claim, true, nil
+	return &claim, claim.IsLive(time.Now().UTC()), nil
 }
 
 // WriteChannelFirstDiscountTx stores claim at firstDiscounts.<productID> of an

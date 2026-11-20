@@ -99,6 +99,12 @@ func TestChannelFirstDiscounts(t *testing.T) {
 	}
 	bad := claim()
 	bad.Kind = "x"
+	wrong := claim()
+	wrong.Channel.Platform = "twitch"
+	ch.FirstDiscounts = map[string]DiscountClaim{"askstage": wrong}
+	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "another platform") {
+		t.Fatal(err)
+	}
 	ch.FirstDiscounts = map[string]DiscountClaim{"askstage": bad}
 	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "firstDiscounts[askstage]") {
 		t.Fatal(err)

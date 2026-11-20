@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -82,7 +83,7 @@ func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransactio
 		}
 	}
 	var keys []*record.Key
-	if len(ch.FirstDiscounts) > 0 { // keep a tombstone: platform + firstDiscounts only
+	if anyLive(ch.FirstDiscounts, f.now()) { // keep a tombstone: platform + firstDiscounts only; free claims need no mark
 		tomb := &dbo4videostreaming.ChannelTombstone{Platform: ch.Platform, FirstDiscounts: ch.FirstDiscounts}
 		if err := tx.Set(ctx, record.NewRecordWithData(chRec.Key(), tomb)); err != nil {
 			return nil, unavailable(err)
@@ -231,4 +232,15 @@ func (f *Facade) leaveChannel(ctx context.Context, userID string, ref d.ChannelR
 		return err
 	}
 	return f.afterChannelDeleted(ctx, userID, ref, targets)
+}
+
+// anyLive reports a consumed or unexpired reserved claim: the only ones a
+// tombstone must keep (a released or expired claim leaves the channel free).
+func anyLive(claims map[string]dbo4videostreaming.DiscountClaim, now time.Time) bool {
+	for _, cl := range claims {
+		if cl.IsLive(now) {
+			return true
+		}
+	}
+	return false
 }
