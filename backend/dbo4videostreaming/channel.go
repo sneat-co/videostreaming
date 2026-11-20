@@ -57,11 +57,27 @@ type ChannelDbo struct {
 	DefaultBackground     dto4videostreaming.BackgroundChoice    `json:"defaultBackground" firestore:"defaultBackground"`
 	VerticalByDefault     bool                                   `json:"verticalByDefault" firestore:"verticalByDefault"`
 	DefaultDestinationIDs dto4videostreaming.DefaultDestinations `json:"defaultDestinationIDs" firestore:"defaultDestinationIDs"`
+	FirstDiscounts        map[string]DiscountClaim               `json:"firstDiscounts,omitempty" firestore:"firstDiscounts,omitempty"` // productID -> the channel's one first-purchase discount claim
 	ExpiresAt             *time.Time                             `json:"expiresAt,omitempty" firestore:"expiresAt,omitempty"`
 	CreatedAt             time.Time                              `json:"createdAt" firestore:"createdAt"`
 	CreatedByUserID       string                                 `json:"createdByUserID" firestore:"createdByUserID"`
 	UpdatedAt             time.Time                              `json:"updatedAt" firestore:"updatedAt"`
 	UpdatedByUserID       string                                 `json:"updatedByUserID" firestore:"updatedByUserID"`
+}
+
+// ChannelTombstone is what a deleted channel that holds first-discount claims
+// leaves behind: the document keeps only platform and firstDiscounts, so the
+// "one discount per channel, ever" mark survives deletion and a re-claim.
+type ChannelTombstone struct {
+	Platform       string                   `json:"platform" firestore:"platform"`
+	FirstDiscounts map[string]DiscountClaim `json:"firstDiscounts" firestore:"firstDiscounts"`
+}
+
+// IsTombstone reports a ChannelTombstone read as a ChannelDbo: no title, no
+// verification and no owners (derived from the missing required fields; there
+// is no marker field) while claims remain.
+func (c *ChannelDbo) IsTombstone() bool {
+	return c.Title == "" && c.Verification.Status == "" && len(c.OwnerUserIDs) == 0 && len(c.FirstDiscounts) > 0
 }
 
 // IsVerified reports a verified channel.
@@ -94,6 +110,9 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // Validate checks the model limits of a channel record.
 func (c *ChannelDbo) Validate() error {
+	if c.IsTombstone() {
+		return c.validateDiscounts()
+	}
 	if c.Platform != const4videostreaming.PlatformYouTube {
 		return fmt.Errorf("channel: platform %q", c.Platform)
 	}
@@ -118,7 +137,7 @@ func (c *ChannelDbo) Validate() error {
 		if len(c.OwnerUserIDs) > 0 || len(c.Spaces) > 0 {
 			return errors.New("channel: a pending channel has no owners and no Spaces")
 		}
-		if c.ExpiresAt == nil {
+		if c.ExpiresAt == nil && len(c.FirstDiscounts) == 0 { // a channel holding claims is never TTL-erased by claim writes
 			return errors.New("channel: a pending channel needs expiresAt")
 		}
 	default:
@@ -155,7 +174,28 @@ func (c *ChannelDbo) Validate() error {
 	if c.VerticalByDefault && c.DefaultDestinationIDs.Portrait == "" {
 		return errors.New("channel: verticalByDefault needs a portrait destination")
 	}
+	if err := c.validateDiscounts(); err != nil {
+		return err
+	}
 	return validateAudit(c.CreatedAt, c.CreatedByUserID, c.UpdatedAt, c.UpdatedByUserID)
+}
+
+func (c *ChannelDbo) validateDiscounts() error {
+	if c.Platform != const4videostreaming.PlatformYouTube {
+		return fmt.Errorf("channel: platform %q", c.Platform)
+	}
+	for productID, claim := range c.FirstDiscounts {
+		if err := ValidateDiscountProductID(productID); err != nil {
+			return fmt.Errorf("channel: %w", err)
+		}
+		if err := claim.Validate(); err != nil {
+			return fmt.Errorf("channel: firstDiscounts[%s]: %w", productID, err)
+		}
+		if claim.Channel.Platform != c.Platform {
+			return fmt.Errorf("channel: firstDiscounts[%s]: claim names another platform", productID)
+		}
+	}
+	return nil
 }
 
 // ValidateBackgroundRef requires exactly one of preset (a known one) and

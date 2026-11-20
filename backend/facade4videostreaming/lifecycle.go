@@ -81,7 +81,15 @@ func (f *Facade) deleteChannelTx(ctx context.Context, tx dal.ReadwriteTransactio
 			return nil, unavailableBy(dto4videostreaming.CauseSpaceLinks, err)
 		}
 	}
-	keys := []*record.Key{chRec.Key()}
+	var keys []*record.Key
+	if kept := dbo4videostreaming.RetainedClaims(ch.FirstDiscounts); len(kept) > 0 { // keep a tombstone: platform + unreleased claims only
+		tomb := &dbo4videostreaming.ChannelTombstone{Platform: ch.Platform, FirstDiscounts: kept}
+		if err := tx.Set(ctx, record.NewRecordWithData(chRec.Key(), tomb)); err != nil {
+			return nil, unavailable(err)
+		}
+	} else {
+		keys = append(keys, chRec.Key())
+	}
 	if handleKey != nil {
 		keys = append(keys, handleKey)
 	}

@@ -156,7 +156,9 @@ func (f *Facade) ClaimChannel(ctx context.Context, userID string, req dto4videos
 		rec, ch, err := getChannel(ctx, tx, ref)
 		switch {
 		case errors.Is(err, dto4videostreaming.ErrChannelNotFound):
+			marks := dbo4videostreaming.RetainedClaims(ch.FirstDiscounts) // a tombstone's unreleased claims survive the re-claim
 			*ch = dbo4videostreaming.ChannelDbo{
+				FirstDiscounts:    marks,
 				Platform:          c.PlatformYouTube,
 				Verification:      dbo4videostreaming.Verification{Status: c.VerificationPending, Method: c.VerifyByDescriptionCode},
 				DefaultBackground: dto4videostreaming.BackgroundChoice{Preset: c.DefaultPresetID},
@@ -257,7 +259,7 @@ func setClaims(ch *dbo4videostreaming.ChannelDbo, claims map[string]dbo4videostr
 	if len(claims) == 0 {
 		ch.Verification.Claims = nil
 	}
-	if ch.IsVerified() {
+	if ch.IsVerified() || len(dbo4videostreaming.RetainedClaims(ch.FirstDiscounts)) > 0 { // never TTL-expires: the TTL would erase the claims
 		ch.ExpiresAt = nil
 		return
 	}

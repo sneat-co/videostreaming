@@ -137,6 +137,9 @@ func getChannel(ctx context.Context, tx dal.ReadSession, ref d.ChannelRef) (reco
 		}
 		return rec, dbo, unavailable(err)
 	}
+	if dbo.IsTombstone() { // only the discount claims remain: never a channel; dbo carries them for a re-claim
+		return rec, dbo, dto4videostreaming.ErrChannelNotFound
+	}
 	return rec, dbo, nil
 }
 
