@@ -101,15 +101,21 @@ func (c DiscountClaim) Validate() error {
 	if !c.ExpiresAt.After(c.ReservedAt) {
 		return errors.New("discount: expiresAt must be after reservedAt")
 	}
+	if c.ReferrerUserID != "" && c.ReferrerUserID == c.PayerUserID {
+		return errors.New("discount: the payer cannot be the referrer")
+	}
 	switch c.Status {
 	case DiscountStatusReserved:
+		if c.ConsumedAt != nil || c.ReleasedAt != nil {
+			return errors.New("discount: a reserved claim has no consumedAt or releasedAt")
+		}
 	case DiscountStatusConsumed:
-		if c.ConsumedAt == nil || c.ConsumedAt.IsZero() {
-			return errors.New("discount: a consumed claim needs consumedAt")
+		if c.ConsumedAt == nil || c.ConsumedAt.IsZero() || c.ReleasedAt != nil {
+			return errors.New("discount: a consumed claim needs consumedAt and no releasedAt")
 		}
 	case DiscountStatusReleased:
-		if c.ReleasedAt == nil || c.ReleasedAt.IsZero() {
-			return errors.New("discount: a released claim needs releasedAt")
+		if c.ReleasedAt == nil || c.ReleasedAt.IsZero() || c.ConsumedAt != nil {
+			return errors.New("discount: a released claim needs releasedAt and no consumedAt")
 		}
 	default:
 		return fmt.Errorf("discount: status %q", c.Status)

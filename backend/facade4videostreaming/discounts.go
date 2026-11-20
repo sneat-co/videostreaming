@@ -2,7 +2,6 @@ package facade4videostreaming
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/dal-go/dalgo/dal"
@@ -19,17 +18,35 @@ type DiscountClaim = dbo4videostreaming.DiscountClaim
 // DiscountChannel names the channel a claim was made for.
 type DiscountChannel = dbo4videostreaming.DiscountChannel
 
+// Claim kinds, rails and statuses, re-exported for host adapters.
+const (
+	DiscountKindVoucher    = dbo4videostreaming.DiscountKindVoucher
+	DiscountKindCode       = dbo4videostreaming.DiscountKindCode
+	DiscountRailDirect     = dbo4videostreaming.DiscountRailDirect
+	DiscountRailHosted     = dbo4videostreaming.DiscountRailHosted
+	DiscountStatusReserved = dbo4videostreaming.DiscountStatusReserved
+	DiscountStatusConsumed = dbo4videostreaming.DiscountStatusConsumed
+	DiscountStatusReleased = dbo4videostreaming.DiscountStatusReleased
+)
+
+// validDocID rejects what Firestore refuses as a document ID.
+func validDocID(id string) bool {
+	return id != "" && len(id) <= 1500 && id != "." && id != ".." &&
+		!strings.Contains(id, "/") && !(strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__"))
+}
+
 func validChannelRef(platform, channelID string) error {
-	if platform == "" || channelID == "" || strings.Contains(platform, "/") || strings.Contains(channelID, "/") {
-		return dto4videostreaming.Invalid("discount: platform and channelID (no slashes)")
+	if !validDocID(platform) || !validDocID(channelID) {
+		return dto4videostreaming.Invalid("discount: platform and channelID must be valid document IDs")
 	}
 	return nil
 }
 
 // ReadChannelFirstDiscountTx reads the channel's first-purchase discount claim
 // for productID inside the caller's transaction. The bool reports whether the
-// channel exists (a pending, unverified channel is reported as absent: its
-// TTL would erase the claim); the claim is nil when the channel has none for
+// channel exists. A tombstone (a deleted channel that kept its claims) exists
+// and returns its claim; a pending channel holding no claims is absent (its TTL
+// would erase one). The claim is nil when the channel has none for
 // the product. Call it before any write in tx (Firestore reads-before-writes).
 func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platform, channelID, productID string) (*DiscountClaim, bool, error) {
 	if err := dbo4videostreaming.ValidateDiscountProductID(productID); err != nil {
@@ -38,14 +55,16 @@ func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platfor
 	if err := validChannelRef(platform, channelID); err != nil {
 		return nil, false, err
 	}
-	_, ch, err := getChannel(ctx, tx, d.ChannelRef{Platform: platform, ChannelID: channelID})
-	if errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
-		return nil, false, nil
+	rec, ch := d.NewChannelRecord(d.ChannelRef{Platform: platform, ChannelID: channelID})
+	if err := tx.Get(ctx, rec); err != nil {
+		if record.IsNotFound(err) {
+			return nil, false, nil
+		}
+		return nil, false, unavailable(err)
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	if !ch.IsVerified() {
+	// A tombstone (a deleted channel keeping its claims) exists for this check.
+	// A pending channel holding no claims is absent: its TTL would erase one.
+	if !ch.IsVerified() && len(ch.FirstDiscounts) == 0 {
 		return nil, false, nil
 	}
 	claim, ok := ch.FirstDiscounts[productID]
@@ -56,7 +75,8 @@ func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platfor
 }
 
 // WriteChannelFirstDiscountTx stores claim at firstDiscounts.<productID> of an
-// existing channel inside the caller's transaction, touching nothing else. It
+// existing channel (callers must have seen exists == true from
+// ReadChannelFirstDiscountTx) inside the caller's transaction, touching nothing else. It
 // issues no read (so it may follow other writes); a missing channel is
 // ErrChannelNotFound. The claim must name the same channel.
 func WriteChannelFirstDiscountTx(ctx context.Context, tx dal.ReadwriteTransaction, platform, channelID, productID string, claim DiscountClaim) error {

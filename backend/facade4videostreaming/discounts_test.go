@@ -3,6 +3,7 @@ package facade4videostreaming
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,16 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 	if _, _, err := k.readDiscountOf("", ""); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("read bad ref: %v", err)
 	}
+	for _, id := range []string{".", "..", "__x__", strings.Repeat("a", 1501)} {
+		if err := write("youtube", id, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+			t.Fatalf("doc id %q: %v", id, err)
+		}
+	}
+	plat := claim
+	plat.Channel.Platform = "twitch"
+	if err := write("youtube", chID, "askstage", plat); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+		t.Fatalf("mismatched platform: %v", err)
+	}
 	other := claim
 	other.Channel.ChannelID = chID2
 	if err := write("youtube", chID, "askstage", other); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
@@ -165,5 +176,118 @@ func TestChannelFirstDiscountPendingAndLifecycle(t *testing.T) {
 	got, _, err := k.readDiscount("askstage")
 	if err != nil || got.Status != "consumed" || got.ReleasedAt != nil || got.ConsumedAt == nil {
 		t.Fatalf("lifecycle: %+v %v", got, err)
+	}
+}
+
+// Write issues no read: after another write in the same transaction it must
+// not touch Get/Exists (Firestore reads-before-writes).
+func TestChannelFirstDiscountWriteIssuesNoRead(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	claim := discountClaim(k)
+	err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		if _, ok, err := ReadChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage"); err != nil || !ok {
+			return errors.New("read")
+		}
+		rec, dbo := d.NewHandleRecord("youtube", "@zzz")
+		dbo.ChannelID, dbo.Handle, dbo.UpdatedAt = chID, "@zzz", k.now
+		if err := tx.Set(ctx, rec); err != nil {
+			return err
+		}
+		k.fail("get", 1)
+		k.db.op = "get"
+		defer func() { k.db.op = "" }()
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+	})
+	if err != nil || k.db.failed {
+		t.Fatalf("write read the store: %v failed=%v", err, k.db.failed)
+	}
+}
+
+func TestChannelTombstoneLifecycle(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	k.linked(chID, space1)
+	claim := discountClaim(k)
+	claim.Status, claim.ConsumedAt = "consumed", &k.now
+	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := dto4videostreaming.ChannelRequest{ChannelID: chID}
+	k.fail("set", 1)
+	if err := k.f.DeleteChannel(k.ctx, alice, req); !errors.Is(err, dto4videostreaming.ErrUnavailable) {
+		t.Fatalf("tombstone write failure: %v", err)
+	}
+	k.fail("", 0)
+	if err := k.f.DeleteChannel(k.ctx, alice, req); err != nil {
+		t.Fatal(err)
+	}
+	// The document is only platform + firstDiscounts.
+	raw := mustChannel(t, k)
+	if raw.Platform != "youtube" || raw.Title != "" || len(raw.OwnerUserIDs) != 0 || len(raw.FirstDiscounts) != 1 || raw.Handle != "" || !raw.IsTombstone() {
+		t.Fatalf("tombstone shape: %+v", raw)
+	}
+	// Hidden from lookups, lists and linking.
+	if _, err := k.f.GetChannel(k.ctx, alice, req); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
+		t.Fatalf("get: %v", err)
+	}
+	if _, err := k.f.ResolveHandle(k.ctx, "youtube", "@alexlive"); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
+		t.Fatalf("handle: %v", err)
+	}
+	if v, err := k.f.ListSpaceChannels(k.ctx, alice, space1); err != nil || len(v) != 0 {
+		t.Fatalf("space list: %v %v", v, err)
+	}
+	if v, err := k.f.ListMyChannels(k.ctx, alice); err != nil || len(v) != 0 {
+		t.Fatalf("my channels: %v %v", v, err)
+	}
+	if err := k.f.LinkSpace(k.ctx, alice, dto4videostreaming.SpaceLinkRequest{ChannelID: chID, SpaceID: space2}); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
+		t.Fatalf("link: %v", err)
+	}
+	// The discount check still sees the claim; the channel "exists" for it.
+	c, ok, err := k.readDiscount("askstage")
+	if err != nil || !ok || c == nil || c.Status != "consumed" {
+		t.Fatalf("tombstone read: %+v %v %v", c, ok, err)
+	}
+	// A re-claim and re-verify revive the document with the claim intact.
+	k.verified(chID)
+	k.linked(chID, space1)
+	if c, ok, err := k.readDiscount("askstage"); err != nil || !ok || c == nil || c.Status != "consumed" {
+		t.Fatalf("revived read: %+v %v %v", c, ok, err)
+	}
+	if got := mustChannel(t, k); !got.IsVerified() || got.IsTombstone() || len(got.FirstDiscounts) != 1 {
+		t.Fatalf("revived: %+v", got)
+	}
+}
+
+func TestChannelTombstoneRevivePending(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	claim := discountClaim(k)
+	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.f.DeleteChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
+		t.Fatal(err)
+	}
+	got := mustChannel(t, k)
+	if got.ExpiresAt != nil || len(got.FirstDiscounts) != 1 || got.Verification.Status != "pending" {
+		t.Fatalf("pending revival must not TTL-expire: %+v", got)
+	}
+	if c, ok, _ := k.readDiscount("askstage"); !ok || c == nil {
+		t.Fatal("claim must be visible on the revived pending channel")
+	}
+	// The last claimant leaving deletes it down to a tombstone again.
+	if err := k.f.DeleteUserData(k.ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustChannel(t, k); !got.IsTombstone() {
+		t.Fatalf("want tombstone: %+v", got)
 	}
 }
