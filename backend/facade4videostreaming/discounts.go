@@ -33,7 +33,7 @@ const (
 // validDocID rejects what Firestore refuses as a document ID.
 func validDocID(id string) bool {
 	return id != "" && len(id) <= 1500 && utf8.ValidString(id) && id != "." && id != ".." &&
-		!strings.Contains(id, "/") && !(strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__"))
+		!strings.Contains(id, "/") && (!strings.HasPrefix(id, "__") || !strings.HasSuffix(id, "__"))
 }
 
 func validChannelRef(platform, channelID string) error {
