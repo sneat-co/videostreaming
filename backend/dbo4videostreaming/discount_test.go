@@ -136,3 +136,23 @@ func TestChannelTombstone(t *testing.T) {
 		t.Fatal("a pending channel holding claims needs no expiresAt", err)
 	}
 }
+
+func TestRetainedClaimsAndReservedProductID(t *testing.T) {
+	if RetainedClaims(nil) != nil {
+		t.Fatal("nil")
+	}
+	rel := claim()
+	rel.Status, rel.ReleasedAt = DiscountStatusReleased, &now
+	con := claim()
+	con.Status, con.ConsumedAt = DiscountStatusConsumed, &now
+	got := RetainedClaims(map[string]DiscountClaim{"a": rel, "b": con, "c": claim()})
+	if len(got) != 2 || got["a"].Status != "" {
+		t.Fatalf("released dropped, others kept: %v", got)
+	}
+	if RetainedClaims(map[string]DiscountClaim{"a": rel}) != nil {
+		t.Fatal("only released -> nil")
+	}
+	if ValidateDiscountProductID("__x__") == nil {
+		t.Fatal("reserved Firestore name")
+	}
+}

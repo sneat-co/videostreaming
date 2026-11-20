@@ -245,9 +245,9 @@ func TestChannelTombstoneLifecycle(t *testing.T) {
 	if err := k.f.LinkSpace(k.ctx, alice, dto4videostreaming.SpaceLinkRequest{ChannelID: chID, SpaceID: space2}); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
 		t.Fatalf("link: %v", err)
 	}
-	// The discount check still sees the claim; the channel "exists" for it.
+	// The discount check still sees the claim; the channel is not verified.
 	c, ok, err := k.readDiscount("askstage")
-	if err != nil || !ok || c == nil || c.Status != "consumed" {
+	if err != nil || ok || c == nil || c.Status != "consumed" {
 		t.Fatalf("tombstone read: %+v %v %v", c, ok, err)
 	}
 	// Another product sees a tombstone as absent, never as eligible.
@@ -285,8 +285,8 @@ func TestChannelTombstoneRevivePending(t *testing.T) {
 	if got.ExpiresAt != nil || len(got.FirstDiscounts) != 1 || got.Verification.Status != "pending" {
 		t.Fatalf("pending revival must not TTL-expire: %+v", got)
 	}
-	if c, ok, _ := k.readDiscount("askstage"); !ok || c == nil {
-		t.Fatal("claim must be visible on the revived pending channel")
+	if c, ok, _ := k.readDiscount("askstage"); ok || c == nil {
+		t.Fatal("claim must be visible, channel unverified, on the revived pending channel")
 	}
 	if c, ok, _ := k.readDiscount("other"); ok || c != nil {
 		t.Fatal("another product must not see a pending channel as eligible")
@@ -316,7 +316,7 @@ func (k *kit) docExists(t *testing.T) bool {
 	return err == nil
 }
 
-func TestChannelDeleteKeepsOnlyLiveClaims(t *testing.T) {
+func TestChannelDeleteDropsReleasedClaims(t *testing.T) {
 	k := newKit(t)
 	k.verified(chID)
 	claim := discountClaim(k)
@@ -335,7 +335,6 @@ func TestChannelTombstoneSettlesAndLastOwnerLeaves(t *testing.T) {
 	k := newKit(t)
 	k.verified(chID)
 	claim := discountClaim(k)
-	claim.ExpiresAt = time.Now().Add(time.Hour)
 	k.writeClaim(t, claim)                                   // reserved, live
 	if err := k.f.DeleteUserData(k.ctx, alice); err != nil { // last owner leaves mid-checkout
 		t.Fatal(err)
@@ -343,7 +342,7 @@ func TestChannelTombstoneSettlesAndLastOwnerLeaves(t *testing.T) {
 	if !mustChannel(t, k).IsTombstone() {
 		t.Fatal("want tombstone")
 	}
-	if c, ok, err := k.readDiscount("askstage"); err != nil || !ok || c == nil || c.Status != "reserved" {
+	if c, ok, err := k.readDiscount("askstage"); err != nil || ok || c == nil || c.Status != "reserved" {
 		t.Fatalf("live reserved claim stays visible: %+v %v %v", c, ok, err)
 	}
 	claim.Status, claim.ConsumedAt = "consumed", &k.now // the webhook settles it on the tombstone
@@ -358,7 +357,6 @@ func TestPendingChannelWithFreeClaim(t *testing.T) {
 	k := newKit(t)
 	k.verified(chID)
 	claim := discountClaim(k)
-	claim.ExpiresAt = time.Now().Add(time.Hour)
 	k.writeClaim(t, claim)
 	if err := k.f.DeleteChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID}); err != nil {
 		t.Fatal(err)
@@ -366,7 +364,45 @@ func TestPendingChannelWithFreeClaim(t *testing.T) {
 	claim.Status, claim.ReleasedAt = "released", &k.now
 	k.writeClaim(t, claim) // released while a tombstone
 	c, ok, err := k.readDiscount("askstage")
-	if err != nil || ok || c == nil || c.IsLive(time.Now()) {
-		t.Fatalf("free claim on a tombstone: returned but not existing: %+v %v %v", c, ok, err)
+	if err != nil || ok || c == nil || c.IsLive(k.now) {
+		t.Fatalf("free claim on a tombstone: returned, unverified: %+v %v %v", c, ok, err)
+	}
+	// A re-claim of a channel holding only released claims keeps the pending TTL.
+	if _, err := k.f.ClaimChannel(k.ctx, bob, dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustChannel(t, k); got.ExpiresAt == nil {
+		t.Fatal("a pending channel with only released claims must TTL-expire")
+	}
+}
+
+func TestChannelDeleteRetentionRules(t *testing.T) {
+	k := newKit(t)
+	k.verified(chID)
+	exp := discountClaim(k)
+	exp.ExpiresAt = k.now.Add(time.Second)
+	rel := discountClaim(k)
+	rel.Status, rel.ReleasedAt = "released", &k.now
+	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		if err := WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "p1", rel); err != nil {
+			return err
+		}
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "p2", exp)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok, _ := k.readDiscount("p1"); !ok || c == nil || c.IsLive(k.now) {
+		t.Fatalf("verified channel with a free claim: %+v %v", c, ok)
+	}
+	k.now = k.now.Add(time.Hour) // p2 expired but unreleased: a late payment can still settle it
+	if err := k.f.DeleteChannel(k.ctx, alice, dto4videostreaming.ChannelRequest{ChannelID: chID}); err != nil {
+		t.Fatal(err)
+	}
+	got := mustChannel(t, k)
+	if !got.IsTombstone() || len(got.FirstDiscounts) != 1 || got.FirstDiscounts["p2"].Status != "reserved" {
+		t.Fatalf("tombstone keeps the unreleased claim only: %+v", got.FirstDiscounts)
+	}
+	if c, ok, _ := k.readDiscount("p2"); ok || c == nil || c.Status != "reserved" {
+		t.Fatalf("late settlement still finds it: %+v %v", c, ok)
 	}
 }

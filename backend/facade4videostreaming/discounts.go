@@ -3,7 +3,6 @@ package facade4videostreaming
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -43,12 +42,19 @@ func validChannelRef(platform, channelID string) error {
 	return nil
 }
 
-// ReadChannelFirstDiscountTx reads the channel's first-purchase discount claim
-// for productID inside the caller's transaction. The bool reports whether the
-// channel exists: true for a verified channel, and for a tombstone or pending
-// channel only while it holds a live claim for productID (consumed, or reserved
-// and not expired); such a channel never reads as eligible. The claim is nil when the channel has none for
-// the product. Call it before any write in tx (Firestore reads-before-writes).
+// ReadChannelFirstDiscountTx reads the channel document's first-purchase
+// discount claim for productID inside the caller's transaction. It reports
+// facts, never policy, and reads no clock:
+// Results (claim, verified, err):
+//   - verified is true only for a verified, usable channel (not a tombstone,
+//     not a pending claim, not an absent document);
+//   - claim is the product's claim whenever the document holds one (verified,
+//     pending or tombstone), whatever its status or expiry, else nil.
+//
+// Callers judge liveness (DiscountClaim.IsLive with their own clock): a new
+// checkout needs verified && (claim == nil || !claim.IsLive(now)); settlement
+// and release act on claim != nil whatever verified says. Call it before any
+// write in tx (Firestore reads-before-writes).
 func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platform, channelID, productID string) (*DiscountClaim, bool, error) {
 	if err := dbo4videostreaming.ValidateDiscountProductID(productID); err != nil {
 		return nil, false, dto4videostreaming.Invalid("%v", err)
@@ -64,25 +70,14 @@ func ReadChannelFirstDiscountTx(ctx context.Context, tx dal.ReadSession, platfor
 		return nil, false, unavailable(err)
 	}
 	claim, ok := ch.FirstDiscounts[productID]
-	if ch.IsVerified() {
-		if !ok {
-			return nil, true, nil
-		}
-		return &claim, true, nil
-	}
-	// A tombstone (deleted channel) or an unverified pending channel is never an
-	// eligible channel: it exists for this check only while it holds a LIVE
-	// claim for the product (so the checkout sees it and can settle it). A
-	// non-live claim is still returned, with exists == false.
 	if !ok {
-		return nil, false, nil
+		return nil, ch.IsVerified(), nil
 	}
-	return &claim, claim.IsLive(time.Now().UTC()), nil
+	return &claim, ch.IsVerified(), nil
 }
 
 // WriteChannelFirstDiscountTx stores claim at firstDiscounts.<productID> of an
-// existing channel (callers must have seen exists == true from
-// ReadChannelFirstDiscountTx) inside the caller's transaction, touching nothing else. It
+// existing document (verified, pending or tombstone) inside the caller's transaction, touching nothing else. It
 // issues no read (so it may follow other writes); a missing channel is
 // ErrChannelNotFound. The claim must name the same channel.
 func WriteChannelFirstDiscountTx(ctx context.Context, tx dal.ReadwriteTransaction, platform, channelID, productID string, claim DiscountClaim) error {

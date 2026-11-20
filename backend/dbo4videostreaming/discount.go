@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -22,10 +23,28 @@ const (
 
 var discountProductID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// RetainedClaims keeps the claims a deleted or unverified channel must still
+// carry: every status except released (a reserved claim stays until it is
+// consumed or released, whatever its expiresAt, because a late payment can
+// still settle it). Nil when none.
+func RetainedClaims(claims map[string]DiscountClaim) map[string]DiscountClaim {
+	var kept map[string]DiscountClaim
+	for productID, cl := range claims {
+		if cl.Status == DiscountStatusReleased {
+			continue
+		}
+		if kept == nil {
+			kept = map[string]DiscountClaim{}
+		}
+		kept[productID] = cl
+	}
+	return kept
+}
+
 // ValidateDiscountProductID checks a firstDiscounts map key (a product ID),
 // which is also a Firestore field-path segment.
 func ValidateDiscountProductID(productID string) error {
-	if !discountProductID.MatchString(productID) {
+	if !discountProductID.MatchString(productID) || strings.HasPrefix(productID, "__") && strings.HasSuffix(productID, "__") {
 		return fmt.Errorf("discount: product ID %q (1-64 of letters, digits, _ and -)", productID)
 	}
 	return nil

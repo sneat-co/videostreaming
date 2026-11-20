@@ -259,7 +259,7 @@ func setClaims(ch *dbo4videostreaming.ChannelDbo, claims map[string]dbo4videostr
 	if len(claims) == 0 {
 		ch.Verification.Claims = nil
 	}
-	if ch.IsVerified() || len(ch.FirstDiscounts) > 0 { // never TTL-expires: the TTL would erase the claims
+	if ch.IsVerified() || len(dbo4videostreaming.RetainedClaims(ch.FirstDiscounts)) > 0 { // never TTL-expires: the TTL would erase the claims
 		ch.ExpiresAt = nil
 		return
 	}

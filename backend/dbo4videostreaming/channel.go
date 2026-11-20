@@ -137,7 +137,7 @@ func (c *ChannelDbo) Validate() error {
 		if len(c.OwnerUserIDs) > 0 || len(c.Spaces) > 0 {
 			return errors.New("channel: a pending channel has no owners and no Spaces")
 		}
-		if c.ExpiresAt == nil && len(c.FirstDiscounts) == 0 { // a channel holding discount claims never TTL-expires
+		if c.ExpiresAt == nil && len(RetainedClaims(c.FirstDiscounts)) == 0 { // a channel holding unreleased claims never TTL-expires
 			return errors.New("channel: a pending channel needs expiresAt")
 		}
 	default:
