@@ -31,7 +31,7 @@ func (k *kit) readDiscount(product string) (*DiscountClaim, bool, error) {
 }
 
 func (k *kit) readDiscountOf(platform, id string, product ...string) (*DiscountClaim, bool, error) {
-	p := "askstage"
+	p := "askmic"
 	if len(product) > 0 {
 		p = product[0]
 	}
@@ -46,21 +46,21 @@ func (k *kit) readDiscountOf(platform, id string, product ...string) (*DiscountC
 
 func TestChannelFirstDiscountReadWrite(t *testing.T) {
 	k := newKit(t)
-	if c, ok, err := k.readDiscount("askstage"); c != nil || ok || err != nil {
+	if c, ok, err := k.readDiscount("askmic"); c != nil || ok || err != nil {
 		t.Fatalf("missing channel: %v %v %v", c, ok, err)
 	}
 	k.verified(chID)
-	if c, ok, err := k.readDiscount("askstage"); c != nil || !ok || err != nil {
+	if c, ok, err := k.readDiscount("askmic"); c != nil || !ok || err != nil {
 		t.Fatalf("no claim: %v %v %v", c, ok, err)
 	}
 	before := mustChannel(t, k)
 	claim := discountClaim(k)
 	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic", claim)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	c, ok, err := k.readDiscount("askstage")
+	c, ok, err := k.readDiscount("askmic")
 	if err != nil || !ok || c == nil || c.CodeID != "C1" || c.PaidMinor != 1900 || !c.ExpiresAt.Equal(claim.ExpiresAt) {
 		t.Fatalf("read back: %+v %v %v", c, ok, err)
 	}
@@ -100,11 +100,11 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 			return WriteChannelFirstDiscountTx(ctx, tx, platform, id, product, c)
 		})
 	}
-	if err := write("youtube", chID, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
+	if err := write("youtube", chID, "askmic", claim); !errors.Is(err, dto4videostreaming.ErrChannelNotFound) {
 		t.Fatalf("missing channel: %v", err)
 	}
 	for _, bad := range [][2]string{{"", chID}, {"youtube", ""}, {"you/tube", chID}, {"youtube", "a/b"}} {
-		if err := write(bad[0], bad[1], "askstage", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+		if err := write(bad[0], bad[1], "askmic", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 			t.Fatalf("bad ref %v: %v", bad, err)
 		}
 	}
@@ -112,18 +112,18 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 		t.Fatalf("read bad ref: %v", err)
 	}
 	for _, id := range []string{".", "..", "__x__", strings.Repeat("a", 1501), "\xff"} {
-		if err := write("youtube", id, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+		if err := write("youtube", id, "askmic", claim); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 			t.Fatalf("doc id %q: %v", id, err)
 		}
 	}
 	plat := claim
 	plat.Channel.Platform = "twitch"
-	if err := write("youtube", chID, "askstage", plat); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+	if err := write("youtube", chID, "askmic", plat); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("mismatched platform: %v", err)
 	}
 	other := claim
 	other.Channel.ChannelID = chID2
-	if err := write("youtube", chID, "askstage", other); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+	if err := write("youtube", chID, "askmic", other); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("mismatched channel: %v", err)
 	}
 	k.verified(chID)
@@ -132,18 +132,18 @@ func TestChannelFirstDiscountErrors(t *testing.T) {
 	}
 	bad := claim
 	bad.Kind = "x"
-	if err := write("youtube", chID, "askstage", bad); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
+	if err := write("youtube", chID, "askmic", bad); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("bad claim: %v", err)
 	}
 	if _, _, err := k.readDiscount("a.b"); !errors.Is(err, dto4videostreaming.ErrBadRequest) {
 		t.Fatalf("read bad product: %v", err)
 	}
 	k.fail("get", 1)
-	if _, _, err := k.readDiscount("askstage"); !errors.Is(err, dto4videostreaming.ErrUnavailable) {
+	if _, _, err := k.readDiscount("askmic"); !errors.Is(err, dto4videostreaming.ErrUnavailable) {
 		t.Fatalf("read store error: %v", err)
 	}
 	k.fail("update", 1)
-	if err := write("youtube", chID, "askstage", claim); !errors.Is(err, dto4videostreaming.ErrUnavailable) {
+	if err := write("youtube", chID, "askmic", claim); !errors.Is(err, dto4videostreaming.ErrUnavailable) {
 		t.Fatalf("update error: %v", err)
 	}
 }
@@ -153,7 +153,7 @@ func TestChannelFirstDiscountPendingAndLifecycle(t *testing.T) {
 	if _, err := k.f.ClaimChannel(k.ctx, alice, dto4videostreaming.ClaimChannelRequest{Channel: chID}); err != nil {
 		t.Fatal(err)
 	}
-	if c, ok, err := k.readDiscount("askstage"); c != nil || ok || err != nil {
+	if c, ok, err := k.readDiscount("askmic"); c != nil || ok || err != nil {
 		t.Fatalf("pending channel must read as absent: %v %v %v", c, ok, err)
 	}
 	k.verified(chID)
@@ -161,7 +161,7 @@ func TestChannelFirstDiscountPendingAndLifecycle(t *testing.T) {
 	write := func(c DiscountClaim) {
 		t.Helper()
 		if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-			return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", c)
+			return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic", c)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,7 @@ func TestChannelFirstDiscountPendingAndLifecycle(t *testing.T) {
 	write(claim)
 	claim.Status, claim.ConsumedAt = "consumed", &rel
 	write(claim)
-	got, _, err := k.readDiscount("askstage")
+	got, _, err := k.readDiscount("askmic")
 	if err != nil || got.Status != "consumed" || got.ReleasedAt != nil || got.ConsumedAt == nil {
 		t.Fatalf("lifecycle: %+v %v", got, err)
 	}
@@ -186,7 +186,7 @@ func TestChannelFirstDiscountWriteIssuesNoRead(t *testing.T) {
 	k.verified(chID)
 	claim := discountClaim(k)
 	err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		if _, ok, err := ReadChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage"); err != nil || !ok {
+		if _, ok, err := ReadChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic"); err != nil || !ok {
 			return errors.New("read")
 		}
 		rec, dbo := d.NewHandleRecord("youtube", "@zzz")
@@ -197,7 +197,7 @@ func TestChannelFirstDiscountWriteIssuesNoRead(t *testing.T) {
 		k.fail("get", 1)
 		k.db.op = "get"
 		defer func() { k.db.op = "" }()
-		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic", claim)
 	})
 	if err != nil || k.db.failed {
 		t.Fatalf("write read the store: %v failed=%v", err, k.db.failed)
@@ -211,7 +211,7 @@ func TestChannelTombstoneLifecycle(t *testing.T) {
 	claim := discountClaim(k)
 	claim.Status, claim.ConsumedAt = "consumed", &k.now
 	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic", claim)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestChannelTombstoneLifecycle(t *testing.T) {
 		t.Fatalf("link: %v", err)
 	}
 	// The discount check still sees the claim; the channel is not verified.
-	c, ok, err := k.readDiscount("askstage")
+	c, ok, err := k.readDiscount("askmic")
 	if err != nil || ok || c == nil || c.Status != "consumed" {
 		t.Fatalf("tombstone read: %+v %v %v", c, ok, err)
 	}
@@ -257,7 +257,7 @@ func TestChannelTombstoneLifecycle(t *testing.T) {
 	// A re-claim and re-verify revive the document with the claim intact.
 	k.verified(chID)
 	k.linked(chID, space1)
-	if c, ok, err := k.readDiscount("askstage"); err != nil || !ok || c == nil || c.Status != "consumed" {
+	if c, ok, err := k.readDiscount("askmic"); err != nil || !ok || c == nil || c.Status != "consumed" {
 		t.Fatalf("revived read: %+v %v %v", c, ok, err)
 	}
 	if got := mustChannel(t, k); !got.IsVerified() || got.IsTombstone() || len(got.FirstDiscounts) != 1 {
@@ -271,7 +271,7 @@ func TestChannelTombstoneRevivePending(t *testing.T) {
 	claim := discountClaim(k)
 	claim.Status, claim.ConsumedAt = "consumed", &k.now
 	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", claim)
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic", claim)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestChannelTombstoneRevivePending(t *testing.T) {
 	if got.ExpiresAt != nil || len(got.FirstDiscounts) != 1 || got.Verification.Status != "pending" {
 		t.Fatalf("pending revival must not TTL-expire: %+v", got)
 	}
-	if c, ok, _ := k.readDiscount("askstage"); ok || c == nil {
+	if c, ok, _ := k.readDiscount("askmic"); ok || c == nil {
 		t.Fatal("claim must be visible, channel unverified, on the revived pending channel")
 	}
 	if c, ok, _ := k.readDiscount("other"); ok || c != nil {
@@ -303,7 +303,7 @@ func TestChannelTombstoneRevivePending(t *testing.T) {
 func (k *kit) writeClaim(t *testing.T, c DiscountClaim) {
 	t.Helper()
 	if err := k.rwTx(func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askstage", c)
+		return WriteChannelFirstDiscountTx(ctx, tx, "youtube", chID, "askmic", c)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -342,13 +342,13 @@ func TestChannelTombstoneSettlesAndLastOwnerLeaves(t *testing.T) {
 	if !mustChannel(t, k).IsTombstone() {
 		t.Fatal("want tombstone")
 	}
-	if c, ok, err := k.readDiscount("askstage"); err != nil || ok || c == nil || c.Status != "reserved" {
+	if c, ok, err := k.readDiscount("askmic"); err != nil || ok || c == nil || c.Status != "reserved" {
 		t.Fatalf("live reserved claim stays visible: %+v %v %v", c, ok, err)
 	}
 	claim.Status, claim.ConsumedAt = "consumed", &k.now // the webhook settles it on the tombstone
 	k.writeClaim(t, claim)
 	k.verified(chID)
-	if c, ok, _ := k.readDiscount("askstage"); !ok || c == nil || c.Status != "consumed" {
+	if c, ok, _ := k.readDiscount("askmic"); !ok || c == nil || c.Status != "consumed" {
 		t.Fatalf("settled claim survives the revival: %+v %v", c, ok)
 	}
 }
@@ -363,7 +363,7 @@ func TestPendingChannelWithFreeClaim(t *testing.T) {
 	}
 	claim.Status, claim.ReleasedAt = "released", &k.now
 	k.writeClaim(t, claim) // released while a tombstone
-	c, ok, err := k.readDiscount("askstage")
+	c, ok, err := k.readDiscount("askmic")
 	if err != nil || ok || c == nil || c.IsLive(k.now) {
 		t.Fatalf("free claim on a tombstone: returned, unverified: %+v %v %v", c, ok, err)
 	}

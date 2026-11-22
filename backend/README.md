@@ -22,7 +22,7 @@ Video streaming channels (approved layout, 2026-11-19): a global YouTube
 channel record verified by a description code, its owners, linked Spaces,
 write-only stream destinations (keys sealed through a host-bound
 `SecretSealer`), custom backgrounds (references to the shared media module)
-and the go-live resolution AskStage calls.
+and the go-live resolution AskMic calls.
 
 ```
 ext/videostreaming/platforms/youtube/channels/{channelID}
@@ -45,7 +45,7 @@ ext/videostreaming/platforms/youtube/channels/{channelID}
 Ports the host binds: `SecretSealer` (platformcrypto.SecretBox),
 `SpaceRoles`, `MediaLibrary` (sneat-images facade4media, plus a link adapter
 for target type `videostreaming.channelBackground`), `YouTube` (or an API
-key), optional `SpaceChannelLinks` (askstage's Space-side copy), and an
+key), optional `SpaceChannelLinks` (askmic's Space-side copy), and an
 `Authenticate` func for the API. Firestore rules: `firebase/policy.json`
 makes `ext/videostreaming/**` server-only.
 

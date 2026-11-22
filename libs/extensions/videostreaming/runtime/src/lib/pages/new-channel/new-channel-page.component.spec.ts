@@ -21,7 +21,7 @@ describe('NewChannelPageComponent', () => {
     platform: 'youtube',
     channelID: chID,
     title: 'Alex Live',
-    code: 'askstage-7Q2M9K',
+    code: 'askmic-7Q2M9K',
     expiresAt: '',
   };
 
@@ -66,7 +66,7 @@ describe('NewChannelPageComponent', () => {
     fixture.detectChanges();
     expect(api.claim).toHaveBeenCalledWith('@alexlive');
     expect(el.querySelector('[data-test=code]')?.textContent).toContain(
-      'askstage-7Q2M9K',
+      'askmic-7Q2M9K',
     );
     await page.verify();
     expect(navigate).toHaveBeenCalledWith(
@@ -120,7 +120,7 @@ describe('NewChannelPageComponent', () => {
     const { page } = create();
     await flush();
     expect(api.claim).toHaveBeenCalledWith(chID);
-    page.copy('askstage-7Q2M9K');
-    expect(writeText).toHaveBeenCalledWith('askstage-7Q2M9K');
+    page.copy('askmic-7Q2M9K');
+    expect(writeText).toHaveBeenCalledWith('askmic-7Q2M9K');
   });
 });
