@@ -7,7 +7,7 @@
 //		videostreamingext.WithSecretSealer(sealerAdapter{box}),
 //		videostreamingext.WithSpaceRoles(roles),
 //		videostreamingext.WithMediaLibrary(media),
-//		videostreamingext.WithSpaceChannelLinks(askstageLinks), // mandatory
+//		videostreamingext.WithSpaceChannelLinks(askmicLinks), // mandatory
 //		videostreamingext.WithYouTubeAPIKey(os.Getenv("VIDEOSTREAMING_YOUTUBE_API_KEY")),
 //	)
 //	extension.NewExtension(const4videostreaming.ExtensionID, extension.RegisterRoutes(rt.RegisterRoutes))
@@ -34,7 +34,7 @@ func WithSpaceRoles(r facade4videostreaming.SpaceRoles) Option {
 	return func(o *facade4videostreaming.Options) { o.SpaceRoles = r }
 }
 
-// WithSpaceChannelLinks binds the optional Space-side link copy (askstage).
+// WithSpaceChannelLinks binds the optional Space-side link copy (askmic).
 func WithSpaceChannelLinks(l facade4videostreaming.SpaceChannelLinks) Option {
 	return func(o *facade4videostreaming.Options) { o.SpaceLinks = l }
 }
@@ -51,7 +51,7 @@ func WithYouTube(y facade4videostreaming.YouTube) Option {
 
 // WithYouTubeAPIKey binds the in-module API-key adapter; an empty key binds
 // nothing (claim and verify answer unavailable). Use a key of its own (for
-// example VIDEOSTREAMING_YOUTUBE_API_KEY), not askstage showpurchase's, so
+// example VIDEOSTREAMING_YOUTUBE_API_KEY), not askmic showpurchase's, so
 // the two quotas and restrictions stay separate.
 func WithYouTubeAPIKey(key string) Option {
 	return func(o *facade4videostreaming.Options) {
@@ -61,13 +61,13 @@ func WithYouTubeAPIKey(key string) Option {
 	}
 }
 
-// WithCodePrefix sets the verification code prefix (default "askstage-").
+// WithCodePrefix sets the verification code prefix (default "askmic-").
 func WithCodePrefix(prefix string) Option {
 	return func(o *facade4videostreaming.Options) { o.CodePrefix = prefix }
 }
 
 // WithPresetBaseURL serves the built-in backgrounds from another base
-// (default https://askstage.tv/assets/stream-backgrounds/).
+// (default https://askmic.tv/assets/stream-backgrounds/).
 func WithPresetBaseURL(base string) Option {
 	return func(o *facade4videostreaming.Options) { o.PresetBaseURL = base }
 }
@@ -94,7 +94,7 @@ func NewRuntime(db facade4videostreaming.DBProvider, auth api4videostreaming.Aut
 }
 
 // Facade is the facade for trusted host calls: ListSpaceChannels and
-// ResolveGoLive (askstage's StreamChannels port), PrepareSpaceDataCleanup,
+// ResolveGoLive (askmic's StreamChannels port), PrepareSpaceDataCleanup,
 // DeleteUserData.
 func (r *Runtime) Facade() *facade4videostreaming.Facade { return r.facade }
 

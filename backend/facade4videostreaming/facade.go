@@ -33,10 +33,10 @@ type Options struct {
 	SpaceLinks SpaceChannelLinks
 	Media      MediaLibrary
 	YouTube    YouTube
-	// CodePrefix starts a verification code; default "askstage-".
+	// CodePrefix starts a verification code; default "askmic-".
 	CodePrefix string
 	// PresetBaseURL serves the built-in backgrounds; default
-	// https://askstage.tv/assets/stream-backgrounds/.
+	// https://askmic.tv/assets/stream-backgrounds/.
 	PresetBaseURL string
 	// Logger gets fixed-code warnings only; default slog.Default().
 	Logger *slog.Logger
