@@ -89,7 +89,7 @@ func TestDiscountClaimIsLive(t *testing.T) {
 
 func TestChannelFirstDiscounts(t *testing.T) {
 	ch := verified()
-	ch.FirstDiscounts = map[string]DiscountClaim{"askmic": claim()}
+	ch.FirstDiscounts = map[string]DiscountClaim{"amastage": claim()}
 	if err := ch.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,18 +101,18 @@ func TestChannelFirstDiscounts(t *testing.T) {
 	bad.Kind = "x"
 	wrong := claim()
 	wrong.Channel.Platform = "twitch"
-	ch.FirstDiscounts = map[string]DiscountClaim{"askmic": wrong}
+	ch.FirstDiscounts = map[string]DiscountClaim{"amastage": wrong}
 	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "another platform") {
 		t.Fatal(err)
 	}
-	ch.FirstDiscounts = map[string]DiscountClaim{"askmic": bad}
-	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "firstDiscounts[askmic]") {
+	ch.FirstDiscounts = map[string]DiscountClaim{"amastage": bad}
+	if err := ch.Validate(); err == nil || !strings.Contains(err.Error(), "firstDiscounts[amastage]") {
 		t.Fatal(err)
 	}
 }
 
 func TestChannelTombstone(t *testing.T) {
-	ch := &ChannelDbo{Platform: "youtube", FirstDiscounts: map[string]DiscountClaim{"askmic": claim()}}
+	ch := &ChannelDbo{Platform: "youtube", FirstDiscounts: map[string]DiscountClaim{"amastage": claim()}}
 	if !ch.IsTombstone() {
 		t.Fatal("platform + claims only is a tombstone")
 	}
@@ -134,7 +134,7 @@ func TestChannelTombstone(t *testing.T) {
 	rel := claim()
 	rel.Status, rel.ReleasedAt = DiscountStatusReleased, &now
 	for _, c := range []DiscountClaim{claim(), rel} {
-		p.FirstDiscounts = map[string]DiscountClaim{"askmic": c}
+		p.FirstDiscounts = map[string]DiscountClaim{"amastage": c}
 		if err := p.Validate(); err != nil {
 			t.Fatal("a pending channel holding claims needs no expiresAt", err)
 		}

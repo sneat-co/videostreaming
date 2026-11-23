@@ -186,7 +186,7 @@ func (f *Facade) ListSpaceChannels(ctx context.Context, userID, spaceID string) 
 
 // SpaceDataCleanup is the prepared unlink of a deleted Space from every
 // channel linked to it: the shape of sneat-core-modules'
-// contract4spaceus.SpaceDataCleanup, for the host's (or askmic's)
+// contract4spaceus.SpaceDataCleanup, for the host's (or amastage's)
 // participant to delegate to. The channels survive; IsEmpty is always true
 // because videostreaming keeps no data inside the Space.
 type SpaceDataCleanup struct {

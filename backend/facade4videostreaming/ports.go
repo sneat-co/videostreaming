@@ -38,13 +38,13 @@ type SecretSealer interface {
 }
 
 // SpaceRoles answers a user's roles in a Space (the user record's copy),
-// as askmic's facade4askmic.SpaceRoles does.
+// as amastage's facade4amastage.SpaceRoles does.
 type SpaceRoles interface {
 	SpaceRoles(ctx context.Context, userID, spaceID string) ([]string, error)
 }
 
-// SpaceChannelLinks writes the Space-side copy of a link (askmic's
-// spaces/{spaceID}/ext/askmic `channels` list), in the SAME transaction as
+// SpaceChannelLinks writes the Space-side copy of a link (amastage's
+// spaces/{spaceID}/ext/amastage `channels` list), in the SAME transaction as
 // the channel's own link. It is mandatory (orchestrator ruling r1): link,
 // unlink and deleting a linked channel answer ErrUnavailable without it.
 // ListSpaceChannels and Space cleanup read the channel's own spaceIDs index.
