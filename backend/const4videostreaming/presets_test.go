@@ -18,9 +18,9 @@ func TestPresets(t *testing.T) {
 		t.Fatal("Presets must return a copy")
 	}
 	p, ok := PresetByID("coral-calm")
-	if !ok || p.LandscapeURL != "https://askmic.tv/assets/stream-backgrounds/coral-calm-landscape.png" ||
-		p.PortraitURL != "https://askmic.tv/assets/stream-backgrounds/coral-calm-portrait.png" ||
-		p.ThumbURL != "https://askmic.tv/assets/stream-backgrounds/coral-calm-thumb.webp" {
+	if !ok || p.LandscapeURL != "https://amastage.tv/assets/stream-backgrounds/coral-calm-landscape.png" ||
+		p.PortraitURL != "https://amastage.tv/assets/stream-backgrounds/coral-calm-portrait.png" ||
+		p.ThumbURL != "https://amastage.tv/assets/stream-backgrounds/coral-calm-thumb.webp" {
 		t.Fatalf("PresetByID %+v %v", p, ok)
 	}
 	if _, ok := PresetByID("nope"); ok {
