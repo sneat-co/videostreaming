@@ -34,12 +34,12 @@ func TestLookupChannel(t *testing.T) {
 	var seen string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.URL.RawQuery
-		_, _ = io.WriteString(w, `{"items":[{"id":"`+id+`","snippet":{"title":"Alex Live","description":"hi amastage-7Q2M9K","customUrl":"@alexlive"}}]}`)
+		_, _ = io.WriteString(w, `{"items":[{"id":"`+id+`","snippet":{"title":"Alex Live","description":"hi qnastage-7Q2M9K","customUrl":"@alexlive"}}]}`)
 	}))
 	defer srv.Close()
 	c := Client{APIKey: "secret-api-key", Endpoint: srv.URL, Transport: http.DefaultTransport, Timeout: time.Second}
 	ch, err := c.LookupChannel(context.Background(), id)
-	if err != nil || ch.ID != id || ch.Title != "Alex Live" || ch.Handle != "@alexlive" || !strings.Contains(ch.Description, "amastage-7Q2M9K") {
+	if err != nil || ch.ID != id || ch.Title != "Alex Live" || ch.Handle != "@alexlive" || !strings.Contains(ch.Description, "qnastage-7Q2M9K") {
 		t.Fatalf("%+v %v", ch, err)
 	}
 	if !strings.Contains(seen, "id="+id) || !strings.Contains(seen, "part=snippet") || !strings.Contains(seen, "key=secret-api-key") {

@@ -43,7 +43,7 @@ func TestClaimAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claim.ChannelID != chID || !strings.HasPrefix(claim.Code, "amastage-") || len(claim.Code) != len("amastage-")+6 ||
+	if claim.ChannelID != chID || !strings.HasPrefix(claim.Code, "qnastage-") || len(claim.Code) != len("qnastage-")+6 ||
 		!claim.ExpiresAt.Equal(k.now.Add(15*time.Minute)) || claim.Title != "Alex Live" || claim.Handle != "@alexlive" {
 		t.Fatalf("claim %+v", claim)
 	}
@@ -77,7 +77,7 @@ func TestClaimAndVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Status != "verified" || len(view.OwnerUserIDs) != 1 || view.OwnerUserIDs[0] != alice || view.Default.Preset != "sunrise-soft" || len(view.Presets) != 8 ||
-		view.Presets[0].ThumbURL != "https://amastage.tv/assets/stream-backgrounds/sunrise-soft-thumb.webp" {
+		view.Presets[0].ThumbURL != "https://qnastage.tv/assets/stream-backgrounds/sunrise-soft-thumb.webp" {
 		t.Fatalf("view %+v", view)
 	}
 	// the first verifier owns it; an owner's claim is refused
@@ -438,7 +438,7 @@ func (b bobFirstYouTube) LookupChannel(ctx context.Context, id string) (YouTubeC
 	if _, err := b.k.f.VerifyChannel(ctx, bob, dto4videostreaming.ChannelRequest{ChannelID: id}); err != nil {
 		return YouTubeChannel{}, err
 	}
-	return YouTubeChannel{ID: id, Title: "Alex Live", Description: "alice code amastage-"}, nil
+	return YouTubeChannel{ID: id, Title: "Alex Live", Description: "alice code qnastage-"}, nil
 }
 
 func TestVerifyLosesRace(t *testing.T) {
@@ -465,7 +465,7 @@ func (b bobFirstYouTubeWith) LookupChannel(ctx context.Context, id string) (YouT
 
 func TestDefaultsAndOrdering(t *testing.T) {
 	f := New(nil, Options{})
-	if f.o.Now().IsZero() || f.o.CodePrefix != "amastage-" || f.o.Logger == nil || len(f.newDestinationID()) != 6 || len(f.Presets()) != 8 {
+	if f.o.Now().IsZero() || f.o.CodePrefix != "qnastage-" || f.o.Logger == nil || len(f.newDestinationID()) != 6 || len(f.Presets()) != 8 {
 		t.Fatal("defaults")
 	}
 	k := newKit(t)

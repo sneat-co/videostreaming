@@ -1,8 +1,8 @@
 package const4videostreaming
 
-// PresetBaseURL is where the built-in backgrounds are served (amastage.tv
+// PresetBaseURL is where the built-in backgrounds are served (qnastage.tv
 // static files, two authored PNGs per preset).
-const PresetBaseURL = "https://amastage.tv/assets/stream-backgrounds/"
+const PresetBaseURL = "https://qnastage.tv/assets/stream-backgrounds/"
 
 // DefaultPresetID is the background of a new show and the fallback for a
 // deleted custom background.

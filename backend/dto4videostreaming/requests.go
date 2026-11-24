@@ -13,7 +13,7 @@ import (
 
 var (
 	// YouTubeChannelID is YouTube's immutable channel ID, the same pattern
-	// amastage showpurchase uses.
+	// qnastage showpurchase uses.
 	YouTubeChannelID = regexp.MustCompile(`^UC[A-Za-z0-9_-]{22}$`)
 	destinationID    = regexp.MustCompile(`^[A-Za-z0-9]{6}$`)
 	backgroundID     = regexp.MustCompile(`^bg_[A-Za-z0-9]{6}$`)
