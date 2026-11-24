@@ -150,5 +150,5 @@ const (
 )
 
 // DefaultCodePrefix starts a verification code pasted into a channel
-// description, e.g. "amastage-7Q2M9K".
-const DefaultCodePrefix = "amastage-"
+// description, e.g. "qnastage-7Q2M9K".
+const DefaultCodePrefix = "qnastage-"

@@ -33,7 +33,7 @@ func TestResolveGoLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(r.Landscape) != 1 || r.Landscape[0].Key.Reveal() != canary || r.Landscape[0].URL != ingest || r.Portrait != nil || r.Handle != "@alexlive" ||
-		r.Background.Landscape != "https://amastage.tv/assets/stream-backgrounds/sunrise-soft-landscape.png" {
+		r.Background.Landscape != "https://qnastage.tv/assets/stream-backgrounds/sunrise-soft-landscape.png" {
 		t.Fatalf("resolved %v", r)
 	}
 	if k.sealer.opened != opened+1 {
@@ -49,7 +49,7 @@ func TestResolveGoLive(t *testing.T) {
 	req := goLive(land.ID, land2.ID, port.ID)
 	req.Background = dto4videostreaming.BackgroundChoice{Preset: "coral-calm"}
 	r, err = k.f.ResolveGoLive(k.ctx, req)
-	if err != nil || len(r.Landscape) != 2 || r.Portrait == nil || r.Background.Portrait != "https://amastage.tv/assets/stream-backgrounds/coral-calm-portrait.png" {
+	if err != nil || len(r.Landscape) != 2 || r.Portrait == nil || r.Background.Portrait != "https://qnastage.tv/assets/stream-backgrounds/coral-calm-portrait.png" {
 		t.Fatalf("simulcast %v %v", r, err)
 	}
 	// a custom background, then deleted: falls back to the preset
@@ -67,7 +67,7 @@ func TestResolveGoLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err = k.f.ResolveGoLive(k.ctx, req)
-	if err != nil || r.Background.Landscape != "https://amastage.tv/assets/stream-backgrounds/sunrise-soft-landscape.png" {
+	if err != nil || r.Background.Landscape != "https://qnastage.tv/assets/stream-backgrounds/sunrise-soft-landscape.png" {
 		t.Fatalf("fallback %v %v", r, err)
 	}
 	// no media library: presets only
@@ -211,7 +211,7 @@ func TestResolveBackground(t *testing.T) {
 	opened := k.sealer.opened
 	before := len(k.events(chID))
 	urls, err := rb(alice, space1, "youtube", chID, dto4videostreaming.BackgroundChoice{})
-	if err != nil || urls.Portrait != "https://amastage.tv/assets/stream-backgrounds/sunrise-soft-portrait.png" {
+	if err != nil || urls.Portrait != "https://qnastage.tv/assets/stream-backgrounds/sunrise-soft-portrait.png" {
 		t.Fatalf("%v %v", urls, err)
 	}
 	bg, _ := k.f.AddBackground(k.ctx, alice, dto4videostreaming.AddBackgroundRequest{ChannelID: chID, MediaID: mediaOK})

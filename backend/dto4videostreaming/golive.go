@@ -1,7 +1,7 @@
 package dto4videostreaming
 
 // The shapes of lane contract §3/§4: the sneat-go host adapts them 1:1 to
-// amastage's facade4amastage.StreamChannels port.
+// qnastage's facade4qnastage.StreamChannels port.
 
 // BackgroundChoice picks a background: exactly one of Preset and
 // BackgroundID, or both empty for the channel default.

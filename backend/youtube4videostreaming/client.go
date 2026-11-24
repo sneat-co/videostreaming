@@ -1,6 +1,6 @@
 // Package youtube4videostreaming is the YouTube Data API adapter of the
 // facade's YouTube port: channels.list?part=snippet with an API key (1
-// quota unit a call), the same read path amastage's showpurchase uses.
+// quota unit a call), the same read path qnastage's showpurchase uses.
 package youtube4videostreaming
 
 import (
