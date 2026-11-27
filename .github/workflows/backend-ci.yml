@@ -35,3 +35,9 @@ jobs:
       goprivate_git_host: github.com/sneat-co
       tag_prefix: backend/v
       min_test_coverage_percent: 100
+      allowed_imports: |
+        # Existing direct imports of the in-memory DALgo adapter, allowed per package
+        # so a new one still fails (strongo/cicd forbidden_imports).
+        github.com/sneat-co/videostreaming/backend/api4videostreaming github.com/dal-go/dalgo/adapters/dalgo2memory
+        github.com/sneat-co/videostreaming/backend/dal4videostreaming github.com/dal-go/dalgo/adapters/dalgo2memory
+        github.com/sneat-co/videostreaming/backend/facade4videostreaming github.com/dal-go/dalgo/adapters/dalgo2memory
