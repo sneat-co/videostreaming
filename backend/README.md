@@ -22,7 +22,7 @@ Video streaming channels (approved layout, 2026-11-19): a global YouTube
 channel record verified by a description code, its owners, linked Spaces,
 write-only stream destinations (keys sealed through a host-bound
 `SecretSealer`), custom backgrounds (references to the shared media module)
-and the go-live resolution QnAStage calls.
+and the go-live resolution AskStage calls.
 
 ```
 ext/videostreaming/platforms/youtube/channels/{channelID}

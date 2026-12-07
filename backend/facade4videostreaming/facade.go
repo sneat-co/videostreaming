@@ -36,7 +36,7 @@ type Options struct {
 	// CodePrefix starts a verification code; default "qnastage-".
 	CodePrefix string
 	// PresetBaseURL serves the built-in backgrounds; default
-	// https://qnastage.tv/assets/stream-backgrounds/.
+	// https://askstage.tv/assets/stream-backgrounds/.
 	PresetBaseURL string
 	// Logger gets fixed-code warnings only; default slog.Default().
 	Logger *slog.Logger
