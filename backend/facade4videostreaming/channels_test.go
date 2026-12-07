@@ -77,7 +77,7 @@ func TestClaimAndVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Status != "verified" || len(view.OwnerUserIDs) != 1 || view.OwnerUserIDs[0] != alice || view.Default.Preset != "sunrise-soft" || len(view.Presets) != 8 ||
-		view.Presets[0].ThumbURL != "https://qnastage.tv/assets/stream-backgrounds/sunrise-soft-thumb.webp" {
+		view.Presets[0].ThumbURL != "https://askstage.tv/assets/stream-backgrounds/sunrise-soft-thumb.webp" {
 		t.Fatalf("view %+v", view)
 	}
 	// the first verifier owns it; an owner's claim is refused

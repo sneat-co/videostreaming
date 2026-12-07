@@ -67,7 +67,7 @@ func WithCodePrefix(prefix string) Option {
 }
 
 // WithPresetBaseURL serves the built-in backgrounds from another base
-// (default https://qnastage.tv/assets/stream-backgrounds/).
+// (default https://askstage.tv/assets/stream-backgrounds/).
 func WithPresetBaseURL(base string) Option {
 	return func(o *facade4videostreaming.Options) { o.PresetBaseURL = base }
 }
