@@ -61,8 +61,8 @@ overrides:
   # version — same version, different peer resolution — and ModuleSpaceItemService
   # from one instance is not assignable to the other. Deduping the version alone
   # is not enough; the peers have to agree too.
-  '@ionic/angular': 9.1.1
-  '@ionic/core': 9.1.1
+  '@ionic/angular': 9.1.2
+  '@ionic/core': 9.1.2
   # Dependabot CVE fixes forced onto transitive deps (firebase@12 / dev tooling).
   # `>=` floors so pnpm resolves the highest compatible patched version rather
   # than pinning. Prune an entry once the direct dep that pulls the vulnerable
